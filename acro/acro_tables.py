@@ -1091,7 +1091,7 @@ class Tables:
 
         return unique_filename
 
-    def line(
+    def lineplot(
         self,
         data: pd.DataFrame,
         x: str,
@@ -1100,7 +1100,7 @@ class Tables:
         filename: str = "line.png",
         **kwargs: Any,
     ) -> str | None:
-        """Create a line chart from two columns using pandas plot.
+        """Create a line chart from two columns using seaborn lineplot.
 
         The underlying data points are evaluated for disclosure control. If
         the underlying data triggers disclosure failures, the chart is
@@ -1118,7 +1118,7 @@ class Tables:
             The column for the x-axis.
         y : str
             The column for the y-axis.
-        hue:
+        hue : str, default None
             Grouping variable that will produce lines with different colors. Can be either categorical or numeric, although color mapping will behave differently in latter case.
         filename : str, default 'line.png'
             The name of the file where the chart will be saved.
@@ -1133,12 +1133,23 @@ class Tables:
         logger.debug("line()")
         if utils.is_blocked_extension(filename, self.results.blocked_extensions):
             return None
+
+        # Checking if the data is pre-aggregated or there is only one observation per entity
+        if isinstance(data, pd.DataFrame) and not data.empty and len(data.columns) > 0:
+            first_col_counts = data.iloc[:, 0].value_counts(dropna=True)
+            if not first_col_counts.empty and (first_col_counts <= 1).all():
+                logger.warning(
+                    "Each observation appears to represent a single row, which may indicate pre-aggregated or potentially disclosive data. "
+                    "If applicable, provide raw, unaggregated data in long format to support full statistical disclosure checks."
+                )
+                return None
+
         command: str = utils.get_command("line()", stack())
         analysis = "LineGraph"
 
         model_details = TableModelDetails(
             index=[data[x]],
-            columns=[data[hue]] if hue is not None else [],
+            columns=[data[hue]] if hue is not None else None,
             thekwargs=dict(kwargs),
             risk_appetite=self.sdc_checks.risk_appetite,
             command="line",

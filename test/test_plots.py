@@ -370,7 +370,7 @@ def test_line_chart_non_disclosive(acro):
     df = df.loc[df.index.repeat(20)].reset_index(drop=True)
     df["performance_score"] = np.random.normal(loc=75, scale=10, size=len(df))
 
-    result = acro.line(df, "year", "performance_score")
+    result = acro.lineplot(df, "year", "performance_score")
     assert os.path.normpath(result) == filename
     # assert os.path.exists(filename)
     acro.add_exception("output_0", "Let me have it")
@@ -406,7 +406,7 @@ def test_line_chart_disclosive(acro, caplog):
     acro = ACRO()
     acro.enable_suppression()
 
-    _ = acro.line(df, "year", "performance_score")
+    _ = acro.lineplot(df, "year", "performance_score")
     # acro.add_exception("output_0", "Let me have it")
     results = acro.results  # results: Records = acro.finalise(path=PATH)
     output_0 = results.get_index(-1)
@@ -446,7 +446,7 @@ def test_line_chart_with_hue_disclosive(acro, caplog):
     acro = ACRO()
     acro.enable_suppression()
 
-    _ = acro.line(df, "year", "performance_score", hue="category")
+    _ = acro.lineplot(df, "year", "performance_score", hue="category")
     # acro.add_exception("output_0", "Let me have it")
     results = acro.results  # results: Records = acro.finalise(path=PATH)
     output_0 = results.get_index(-1)
@@ -471,7 +471,7 @@ def test_line_chart_federated_returns_none(data):
         }
     )
     acro_obj = ACRO(federated=True)
-    result = acro_obj.line(df, "year", "score")
+    result = acro_obj.lineplot(df, "year", "score")
     assert result is None
     assert "output_0" in acro_obj._federated_evidence
     assert len(acro_obj.results.results) == 0
@@ -488,7 +488,7 @@ def test_line_chart_blocked_extension(data):
     )
     acro_obj = ACRO(suppress=True)
     acro_obj.results.blocked_extensions = [".png"]
-    result = acro_obj.line(df, "year", "score", filename="line.png")
+    result = acro_obj.lineplot(df, "year", "score", filename="line.png")
     assert result is None
     assert len(acro_obj.results.results) == 0
 
@@ -503,7 +503,28 @@ def test_line_chart_records_output_non_disclosive(data):
         }
     )
     acro_obj = ACRO(suppress=False)
-    acro_obj.line(df, "year", "score")
+    acro_obj.lineplot(df, "year", "score")
     output = acro_obj.results.get_index(0)
     assert output.output_type == "line chart"
     assert output.status in ("pass", "review")
+
+
+def test_line_chart_wide_data(acro, caplog):
+    """Test lineplot() with wide data would give a warning."""
+    np.random.seed(42)
+    years = np.repeat([2020, 2021, 2022, 2023], 20)
+    wide_df = pd.DataFrame(
+        {
+            "Engineering": np.random.normal(loc=75, scale=10, size=len(years)),
+            "Marketing": np.random.normal(loc=72, scale=10, size=len(years)),
+            "Sales": np.random.normal(loc=74, scale=10, size=len(years)),
+        },
+        index=pd.Index(years, name="year"),
+    )
+    result = acro.lineplot(wide_df)
+
+    assert result is None
+    assert (
+        "Each observation appears to represent a single row, which may indicate pre-aggregated or potentially disclosive data. "
+        "If applicable, provide raw, unaggregated data in long format to support full statistical disclosure checks."
+    ) in caplog.text

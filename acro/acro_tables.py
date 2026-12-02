@@ -1094,8 +1094,8 @@ class Tables:
     def lineplot(
         self,
         data: pd.DataFrame,
-        x: str,
-        y: str,
+        x: str | None = None,
+        y: str | None = None,
         hue: str | None = None,
         filename: str = "line.png",
         **kwargs: Any,
@@ -1114,11 +1114,11 @@ class Tables:
         ----------
         data : DataFrame
             The pandas DataFrame holding the data.
-        x : str
+        x : str, default None
             The column for the x-axis.
-        y : str
+        y : str, default None
             The column for the y-axis.
-        hue : str, default None
+        hue: str, default None
             Grouping variable that will produce lines with different colors. Can be either categorical or numeric, although color mapping will behave differently in latter case.
         filename : str, default 'line.png'
             The name of the file where the chart will be saved.
@@ -1148,7 +1148,7 @@ class Tables:
         analysis = "LineGraph"
 
         model_details = TableModelDetails(
-            index=[data[x]],
+            index=[data[x]] if x is not None else None,
             columns=[data[hue]] if hue is not None else None,
             thekwargs=dict(kwargs),
             risk_appetite=self.sdc_checks.risk_appetite,

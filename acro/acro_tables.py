@@ -1118,7 +1118,7 @@ class Tables:
             The column for the x-axis.
         y : str, default None
             The column for the y-axis.
-        hue: str, default None
+        hue : str, default None
             Grouping variable that will produce lines with different colors. Can be either categorical or numeric, although color mapping will behave differently in latter case.
         filename : str, default 'line.png'
             The name of the file where the chart will be saved.
@@ -1281,8 +1281,8 @@ def _rounded_survival_table(
 
 def _mask_unsafe_line_points(
     data: pd.DataFrame,
-    x: str,
-    y: str,
+    x: str | None,
+    y: str | None,
     hue: str | None,
     threshold: int,
 ) -> tuple[pd.DataFrame, list[tuple]]:

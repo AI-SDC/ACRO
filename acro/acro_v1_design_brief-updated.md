@@ -69,7 +69,7 @@ These JSON files are included in releases and accessible within the TRE. This de
 
 ### 2. Dimension Preservation
 
-We now enforce `dropna=False` on all pandas outputs, preventing loss of dimension values when cells are empty. This combined with `CategoricalDtype` means sparse combinations survive redaction.
+We now enforce `dropna=False` on the `crosstab` and `pivot_table` calls ACRO makes (including the evidence-gathering calls in `table_utils.py`), preventing loss of dimension values when cells are empty. This combined with `CategoricalDtype` means sparse combinations survive redaction.
 
 ### 3. Record-Level Redaction
 
@@ -188,7 +188,7 @@ Manages the evidence collection and check execution pipeline, with associated da
 
 - **`SDCChecks()`**: Main orchestration class
   - Stores risk appetite thresholds from config files
-  - Maps check names to implementation methods (`check_to_method`)
+  - Maps check names to implementation methods (`check_to_method`): `MissingCheck`, `MinimumDoFCheck`, `AllSameValuesCheck`, `MinimumThresholdCheck`, `StatbarnDataCheck`, `NKCheck`, `PPercentCheck`, `PresenceOfLinkedTableCheck`, `RequiredZeroCheck` and `PresenceOfZeroCheck`
   - **Key methods**:
     - `get_sdctokens_for_analysis(statname)`: looks up the statbarn, risks, required checks, and common mitigations for an analysis from the ontology JSON files
     - `get_evidence_forall_analyses(analyses, model)`: collects the union of required evidence across requested analyses into an `SDCEvidence` instance
@@ -216,6 +216,7 @@ Unlike the old architecture where these happened together, now they're distinct 
 - **`table_utils.py`**: Utilities for table redaction, risk collation, rounding, and query generation (moved from the bloated `acro_tables.py`)
 - **`sdc_agg_funcs.py`**: SDC-specific aggregation functions used as evidence-gathering probes inside pandas crosstab/pivot_table calls, plus DoF helpers for statsmodels and lifelines
 - **`tablemodeldetails.py`**: Concrete class providing a unified interface for all table-based analyses
+- **`ontology_handler.py`**: Pre-release utility that generates the JSON lookup tables (`analyses.json`, `checks.json`, `statbarns.json`, `risks.json`) from the formal ontology
 - **`utils.py`**: Shared session utilities used by `acro_tables.py`, `acro_regression.py`, `tablemodeldetails.py`, and `table_utils.py`, including `get_command()`, `get_catdtype()`, `is_blocked_extension()`, `get_unique_artefact_filename()`, `prettify_table_string()`, and `ALLOWED_MITIGATIONS`
 
 ---
@@ -252,7 +253,7 @@ Regression wrappers collect the model evidence, including residual degrees of fr
 
 ### Data Processing Features
 
-- `dropna=False` enforced on all pandas outputs to preserve dimension values
+- `dropna=False` enforced on the `crosstab` and `pivot_table` calls to preserve dimension values
 - `CategoricalDtype` preservation through redaction cycles (via `utils.get_catdtype()`)
 - Record-level redaction (remove disclosive records, re-run aggregation) replacing suppression masks
 - Correct marginal-total recomputation for means, medians, and other non-additive aggregations
@@ -286,6 +287,7 @@ Regression wrappers collect the model evidence, including residual degrees of fr
 - `suppress` property retained as alias for `mitigation="suppress"`
 - `AGGFUNC` module-level alias retained for code that imported it directly from `acro_tables`
 - `show_suppressed` parameter accepted (and ignored) in `crosstab` for backward compatibility
+- `dropna` parameter accepted (and ignored) in `crosstab` and `pivot_table` for backward compatibility; `dropna=False` is always applied internally
 
 ---
 
@@ -306,13 +308,12 @@ Regression wrappers collect the model evidence, including residual degrees of fr
 | 9 | `test_check_presence_of_zero_disclosive` | Infrastructure | Zero cell detection & flagging | PresenceOfZeroCheck instantiation, zeros_are_disclosive setting, sdc["cells"] | sdcchecks.py method | Pass |
 | 10 | `test_check_ppercent_dominance_violation` | Integration | P-ratio check identifies extreme dominance (20:1 ratio) | PPercentCheck end-to-end, status="review"/"fail", "p-ratio" in summary | ACRO API pipeline | Pass |
 | 11 | `test_check_ppercent_normal_pass` | Integration | P-ratio check passes balanced data | PPercentCheck false-positive prevention, "p-ratio" NOT in summary | ACRO API pipeline | Pass |
-| 12 | `test_check_ppercent_all_zeros_safe` | Integration | P-ratio handles zero edge case | PPercentCheck robustness with zeros, graceful handling | ACRO API pipeline | Pass |
-| 13 | `test_check_ppercent_single_element` | Integration | P-ratio handles minimal data (1 row) | PPercentCheck edge case, threshold violation detection | ACRO API pipeline | Pass |
-| 14 | `test_check_nk_dominance_violation` | Integration | NK-rule identifies high concentration (100:1 ratio) | NKCheck end-to-end, status="review"/"fail", "nk-rule" in summary | ACRO API pipeline | Pass |
-| 15 | `test_check_nk_pass` | Integration | NK-rule passes balanced data | NKCheck false-positive prevention, "nk-rule" NOT in summary | ACRO API pipeline | Pass |
-| 16 | `test_check_nk_zero_total` | Integration | NK-rule handles zero edge case | NKCheck robustness with zero totals, graceful handling | ACRO API pipeline | Pass |
-| 17 | `test_check_threshold_below_threshold` | Integration | Threshold detects insufficient contributors (5 < 10) | MinimumThresholdCheck, status="review"/"fail" for low counts | ACRO API pipeline | Pass |
-| 18 | `test_check_threshold_above_threshold` | Integration | Threshold allows sufficient data (full dataset) | MinimumThresholdCheck, handling cell-level variations | ACRO API pipeline | Pass |
+| 12 | `test_check_ppercent_single_element` | Integration | P-ratio handles minimal data (1 row) | PPercentCheck edge case, threshold violation detection | ACRO API pipeline | Pass |
+| 13 | `test_check_nk_dominance_violation` | Integration | NK-rule identifies high concentration (100:1 ratio) | NKCheck end-to-end, status="review"/"fail", "nk-rule" in summary | ACRO API pipeline | Pass |
+| 14 | `test_check_nk_pass` | Integration | NK-rule passes balanced data | NKCheck false-positive prevention, "nk-rule" NOT in summary | ACRO API pipeline | Pass |
+| 15 | `test_check_min_threshold_below_threshold` | Integration | Threshold detects insufficient contributors (5 < 10) | MinimumThresholdCheck, status="fail" for low counts, "MinimumThresholdCheck" in summary | ACRO API pipeline | Pass |
+| 16 | `test_check_min_threshold_array_hist_pass` | Infrastructure | Histogram with enough records per bin (200 values, 5 bins) | check_min_threshold() for histogram arrays, status="pass" | sdcchecks.py method | Pass |
+| 17 | `test_check_min_threshold_array_hist_fail` | Infrastructure | Histogram with too few records per bin (200 values, 10 bins) | check_min_threshold() for histogram arrays, status="fail" | sdcchecks.py method | Pass |
 
 ### Test Coverage Against System Components
 
@@ -320,13 +321,13 @@ Regression wrappers collect the model evidence, including residual degrees of fr
 |-----------|------------------|---------|
 | **SDCEvidence** | 1, 2, 3, 4 | Evidence collection, DoF calculation, deduplication |
 | **ManyChecksResults.get_table_sdc()** | 2, 3 | Check deduplication, DoF validation |
-| **PPercentCheck** | 10, 11, 12, 13 | P-ratio violation, pass, edge cases, single element |
-| **NKCheck** | 14, 15, 16 | Concentration violation, pass, zero handling |
-| **MinimumThresholdCheck** | 5, 17, 18 | Array types, below threshold, above threshold |
+| **PPercentCheck** | 10, 11, 12 | P-ratio violation, pass, single element |
+| **NKCheck** | 13, 14 | Concentration violation, pass |
+| **MinimumThresholdCheck** | 5, 15, 16, 17 | Non-histogram array, below threshold, histogram pass and fail |
 | **Negative Values Handling** | 7, 8 | Both p-ratio and NK-rule with negatives |
-| **Zero Values Handling** | 9, 12, 16 | Detection, edge cases, graceful degradation |
+| **Zero Values Handling** | 9 | Zero cell detection and flagging |
 | **Error Messages** | 6 | "insufficient" for unknown model types |
-| **ACRO API Integration** | 10-18 | End-to-end workflows, crosstab() pipeline |
+| **ACRO API Integration** | 10-15 | End-to-end workflows, crosstab() pipeline |
 
 ### Unit Test Coverage
 

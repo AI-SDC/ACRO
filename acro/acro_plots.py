@@ -7,7 +7,6 @@ import os
 from inspect import stack
 from typing import Any
 
-import numpy as np
 import pandas as pd
 import seaborn as sns
 from matplotlib import pyplot as plt
@@ -15,8 +14,13 @@ from pandas import DataFrame
 
 from . import utils
 from .record import Records
-from .sdcchecks import ChecksResults, ManyChecksResults, SDCChecks, SDCEvidence
-from .table_utils import AGGFUNC_TO_TYPE, collate_risk_assessments, get_redacted_line_plot, build_federated_evidence
+from .sdcchecks import ManyChecksResults, SDCChecks, SDCEvidence
+from .table_utils import (
+    AGGFUNC_TO_TYPE,
+    build_federated_evidence,
+    collate_risk_assessments,
+    get_redacted_line_plot,
+)
 from .tablemodeldetails import TableModelDetails
 from .utils import ALLOWED_MITIGATIONS
 
@@ -26,7 +30,6 @@ logger = logging.getLogger("acro")
 class Plots:
     """Create plots."""
 
-    
     def __init__(
         self,
         suppress: bool = False,
@@ -62,7 +65,6 @@ class Plots:
             return
         self._mitigation = value
 
-
     @property
     def suppress(self) -> bool:
         """Return True iff the active mitigation strategy is 'suppress'."""
@@ -81,14 +83,11 @@ class Plots:
             )
 
     def _process_plot_output(
-        self,
-        command,
-        model_details: TableModelDetails,
-        estimator: str | None
+        self, command, model_details: TableModelDetails, estimator: str | None
     ) -> tuple[bool, ManyChecksResults]:
         """Process line plot output in federated or standalone mode.
         Handles SDC checks, mitigation, and output recording.
-        
+
         Parameters
         ----------
         command : str
@@ -97,12 +96,12 @@ class Plots:
             The model details.
         estimator : str | list[str] | None
             Method for aggregating across multiple observations of the y variable at the same x level. If None, all observations will be drawn.
+
         Returns
         -------
         ManyChecksResults
             The processed table (possibly modified by mitigation).
         """
-
         analysis_names: list[str] = self.aggfunc_to_string(estimator)
         evidence: SDCEvidence = self.sdc_checks.get_evidence_forall_analyses(
             analysis_names, model_details
@@ -149,7 +148,7 @@ class Plots:
         hue: str | None = None,
         estimator: str | None = "mean",
         filename: str = "line.png",
-        get_redacted_func = get_redacted_line_plot,
+        get_redacted_func=get_redacted_line_plot,
         **kwargs: Any,
     ) -> str | None:
         """Create a line chart from columns in ``data`` using seaborn lineplot.
@@ -193,9 +192,7 @@ class Plots:
         )
 
         is_federated, collatedres = self._process_plot_output(
-            command = command,
-            model_details=model_details,
-            estimator=estimator
+            command=command, model_details=model_details, estimator=estimator
         )
 
         if is_federated:
@@ -214,7 +211,7 @@ class Plots:
         sdc_details: dict[str, Any] = collatedres.get_table_sdc()
         overall_status: str = collatedres.get_overall_status()
         summary: str = collatedres.get_overall_summary()
-        
+
         plot_data = data
         if self.suppress and "MinimumThresholdCheck" in summary:
             plot_data = get_redacted_func(model_details, collated_assessment)
@@ -222,7 +219,6 @@ class Plots:
             summary = summary + " Line chart partially redacted."
         else:
             summary += " Line chart generated successfully."
-
 
         unique_filename = ""
         unique_filename1 = utils.get_unique_artefact_filename(filename)

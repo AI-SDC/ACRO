@@ -14,7 +14,7 @@ from pandas.api.types import CategoricalDtype
 
 from . import utils
 from .constants import DIMENSION_URI
-from .sdcchecks import ChecksResults
+from .sdcchecks import ChecksResults, SDCEvidence
 from .tablemodeldetails import TableModelDetails
 
 logger = logging.getLogger("acro")
@@ -454,6 +454,35 @@ def get_redacted_pivottable(
     return table
 
 
+def get_redacted_line_plot(
+    model: TableModelDetails, collated_assessment: DataFrame
+) -> DataFrame:
+    """Redact underlying data as needed."""
+    kwargs = model.get_crosstab_kwargs()
+    variable_metadata = model.variable_metadata
+    queries: list[str] = get_queries_from_collated_risk(
+        collated_assessment, kwargs["aggfunc"]
+    )
+
+    # Extract dimension names (typically x-axis and hue/group columns)
+    dim_names = model.get_dimension_names()
+
+    # Filter and redact the raw data
+    relevant_data: DataFrame = get_relevant_dataframe(model)
+    redacted_data: DataFrame = get_redacted_data(relevant_data, queries, dim_names)
+
+    # Ensure missing categories are preserved so suppressed points show gaps rather than disappearing
+    for name in list(redacted_data):
+        if variable_metadata[name]["type"] == DIMENSION_URI:
+            cat_type = CategoricalDtype(
+                categories=variable_metadata[name]["categories"],
+                ordered=variable_metadata[name]["ordered"],
+            )
+            redacted_data[name] = redacted_data[name].astype(cat_type)
+
+    return redacted_data
+
+
 def add_backticks(name: str) -> str:
     """Add backticks to a name if it contains spaces and doesn't have them.
 
@@ -858,3 +887,30 @@ def append_rounded_margins(
     new_row[margins_name] = grand
     table.loc[margins_name] = new_row
     return table
+
+
+def build_federated_evidence(
+    command: str,
+    analysis_names: list[str],
+    evidence: SDCEvidence,
+) -> dict[str, Any]:
+    """Serialise SDC evidence for a single federated output."""
+    tables: dict[str, str] = {
+        name: df.to_csv() for name, df in evidence.interim_tables.items()
+    }
+
+    dof_val: Any = None
+    if evidence.dof is not None:
+        dof_val = (
+            evidence.dof.to_csv()
+            if isinstance(evidence.dof, pd.DataFrame)
+            else evidence.dof
+        )
+
+    return {
+        "command": command,
+        "analysis_names": list(analysis_names),
+        "variable_types": evidence.variable_type_dict,
+        "dof": dof_val,
+        "interim_tables": tables,
+    }

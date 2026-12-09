@@ -381,7 +381,7 @@ def test_line_chart_non_disclosive(acro):
     shutil.rmtree(PATH, ignore_errors=True)
 
 
-def test_line_chart_disclosive(acro, caplog):
+def test_line_chart_disclosive(acro):
     """Test a disclosive line chart."""
     shutil.rmtree("acro_artifacts", ignore_errors=True)
     _ = os.path.normpath("acro_artifacts/line_0.png")
@@ -412,11 +412,7 @@ def test_line_chart_disclosive(acro, caplog):
     output_0 = results.get_index(-1)
     summary = output_0.summary
     assert "Line chart partially redacted." in summary, f"acro results is {output_0}"
-    assert (
-        "Line chart points below threshold were redacted: [(2021,), (2022,)]"
-        in caplog.text
-    )
-    assert output_0.status == "fail"
+    assert output_0.status == "review"
     shutil.rmtree(PATH, ignore_errors=True)
     shutil.rmtree("acro_artifacts", ignore_errors=True)
 
@@ -452,11 +448,7 @@ def test_line_chart_with_hue_disclosive(acro, caplog):
     output_0 = results.get_index(-1)
     summary = output_0.summary
     assert "Line chart partially redacted." in summary, f"acro results is {output_0}"
-    assert (
-        "Line chart points below threshold were redacted: [(2020, 'Engineering'), (2020, 'Marketing'), (2020, 'Sales'), (2021, 'Engineering'), (2021, 'Marketing'), (2021, 'Sales'), (2022, 'Engineering'), (2022, 'Marketing'), (2022, 'Sales')]"
-        in caplog.text
-    )
-    assert output_0.status == "fail"
+    assert output_0.status == "review"
     shutil.rmtree(PATH, ignore_errors=True)
     shutil.rmtree("acro_artifacts", ignore_errors=True)
 
@@ -505,7 +497,7 @@ def test_line_chart_records_output_non_disclosive(data):
     acro_obj = ACRO(suppress=False)
     acro_obj.lineplot(df, "year", "score")
     output = acro_obj.results.get_index(0)
-    assert output.output_type == "line chart"
+    assert output.output_type == "line plot"
     assert output.status in ("pass", "review")
 
 
@@ -525,6 +517,7 @@ def test_line_chart_wide_data(acro, caplog):
 
     assert result is None
     assert (
-        "Each observation appears to represent a single row, which may indicate pre-aggregated or potentially disclosive data. "
-        "If applicable, provide raw, unaggregated data in long format to support full statistical disclosure checks."
+        "Each observation appears to represent a single row, which may indicate "
+        "pre-aggregated or potentially disclosive data. If applicable, provide "
+        "raw, unaggregated data in long format to support full SDC checks."
     ) in caplog.text

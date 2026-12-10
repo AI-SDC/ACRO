@@ -88,10 +88,12 @@ class Plots:
 
     def _process_plot_output(
         self, command, model_details: TableModelDetails, estimator: str | None
+        self, command, model_details: TableModelDetails, estimator: str | None
     ) -> tuple[bool, ManyChecksResults]:
         """Process line plot output in federated or standalone mode.
 
         Handles SDC checks, mitigation, and output recording.
+
 
         Parameters
         ----------
@@ -101,6 +103,7 @@ class Plots:
             The model details.
         estimator : str | list[str] | None
             Method for aggregating across multiple observations of the y variable at the same x level. If None, all observations will be drawn.
+
 
         Returns
         -------
@@ -140,6 +143,7 @@ class Plots:
         hue: str | None = None,
         estimator: str | None = "mean",
         filename: str = "line.png",
+        get_redacted_func=get_redacted_line_plot,
         get_redacted_func=get_redacted_line_plot,
         **kwargs: Any,
     ) -> str | None:
@@ -223,6 +227,7 @@ class Plots:
 
         is_federated, collatedres = self._process_plot_output(
             command=command, model_details=model_details, estimator=estimator
+            command=command, model_details=model_details, estimator=estimator
         )
 
         if is_federated:
@@ -246,6 +251,7 @@ class Plots:
         sdc_details: dict[str, Any] = collatedres.get_table_sdc()
         overall_status: str = collatedres.get_overall_status()
         summary: str = collatedres.get_overall_summary()
+
 
         plot_data = data
         if self.suppress and "fail" in overall_status:

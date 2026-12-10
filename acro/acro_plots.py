@@ -94,7 +94,6 @@ class Plots:
 
         Handles SDC checks, mitigation, and output recording.
 
-
         Parameters
         ----------
         command : str
@@ -103,7 +102,6 @@ class Plots:
             The model details.
         estimator : str | list[str] | None
             Method for aggregating across multiple observations of the y variable at the same x level. If None, all observations will be drawn.
-
 
         Returns
         -------

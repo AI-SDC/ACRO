@@ -361,30 +361,37 @@ def get_analysis_summary(sdc: dict[str, Any]) -> tuple[str, str]:
     return status, summary
 
 
+def prepare_redacted_data(
+    model: TableModelDetails,
+    collated_assessment: DataFrame,
+    aggfunc: Any,
+) -> DataFrame:
+    """Fetch model data, apply risk queries, and restore categorical dtypes."""
+    queries: list[str] = get_queries_from_collated_risk(collated_assessment, aggfunc)
+    dim_names = model.get_dimension_names()
+    relevant_data: DataFrame = get_relevant_dataframe(model)
+    redacted_data: DataFrame = get_redacted_data(relevant_data, queries, dim_names)
+
+    variable_metadata = model.variable_metadata
+    for col_name in redacted_data.columns:
+        meta = variable_metadata.get(col_name)
+        if meta and meta.get("type") == DIMENSION_URI:
+            cat_type = CategoricalDtype(
+                categories=meta["categories"],
+                ordered=meta["ordered"],
+            )
+            redacted_data[col_name] = redacted_data[col_name].astype(cat_type)
+
+    return redacted_data
+
+
 def get_redacted_table(
     model: TableModelDetails, collated_assessment: DataFrame
 ) -> DataFrame:
     """Redact table as needed then rereun the table query."""
     args = model.get_crosstab_args()
     kwargs = model.get_crosstab_kwargs()
-    variable_metadata = model.variable_metadata
-    queries: list[str] = get_queries_from_collated_risk(
-        collated_assessment, kwargs["aggfunc"]
-    )
-    dim_names = model.get_dimension_names()
-    # logger.debug(f"queries are {queries}, dimension names are {dim_names}")
-    relevant_data: DataFrame = get_relevant_dataframe(model)
-
-    redacted_data: DataFrame = get_redacted_data(relevant_data, queries, dim_names)
-
-    # ensure missing categories are present
-    for name in list(redacted_data):
-        if variable_metadata[name]["type"] == DIMENSION_URI:
-            cat_type = CategoricalDtype(
-                categories=variable_metadata[name]["categories"],
-                ordered=variable_metadata[name]["ordered"],
-            )
-            redacted_data[name] = redacted_data[name].astype(cat_type)
+    redacted_data = prepare_redacted_data(model, collated_assessment, kwargs["aggfunc"])
 
     newargs = translate_args_to_newdf(args, redacted_data)
     newkwargs: dict[str, Any] = copy.deepcopy(kwargs)
@@ -405,23 +412,10 @@ def get_redacted_pivottable(
 ) -> DataFrame:
     """Redact table as needed then rereun the table query."""
     # args = model.get_crosstab_args()
-    kwargs = model.get_crosstab_kwargs()
-    variable_metadata = model.variable_metadata
-    queries: list[str] = get_queries_from_collated_risk(
-        collated_assessment, kwargs["aggfunc"]
+    crosstab_kwargs = model.get_crosstab_kwargs()
+    redacted_data = prepare_redacted_data(
+        model, collated_assessment, crosstab_kwargs["aggfunc"]
     )
-    dim_names = model.get_dimension_names()
-
-    relevant_data: DataFrame = get_relevant_dataframe(model)
-    redacted_data: DataFrame = get_redacted_data(relevant_data, queries, dim_names)
-    # ensure missing categories are present
-    for name in list(redacted_data):
-        if variable_metadata[name]["type"] == DIMENSION_URI:
-            cat_type = CategoricalDtype(
-                categories=variable_metadata[name]["categories"],
-                ordered=variable_metadata[name]["ordered"],
-            )
-            redacted_data[name] = redacted_data[name].astype(cat_type)
 
     newkwargs: dict[str, Any] = copy.deepcopy(model.kwargs)
     newkwargs["dropna"] = False
@@ -459,27 +453,7 @@ def get_redacted_line_plot(
 ) -> DataFrame:
     """Redact underlying data as needed."""
     kwargs = model.get_crosstab_kwargs()
-    variable_metadata = model.variable_metadata
-    queries: list[str] = get_queries_from_collated_risk(
-        collated_assessment, kwargs["aggfunc"]
-    )
-
-    # Extract dimension names (typically x-axis and hue/group columns)
-    dim_names = model.get_dimension_names()
-
-    # Filter and redact the raw data
-    relevant_data: DataFrame = get_relevant_dataframe(model)
-    redacted_data: DataFrame = get_redacted_data(relevant_data, queries, dim_names)
-
-    # Ensure missing categories are preserved so suppressed points show gaps rather than disappearing
-    for name in list(redacted_data):
-        if variable_metadata[name]["type"] == DIMENSION_URI:
-            cat_type = CategoricalDtype(
-                categories=variable_metadata[name]["categories"],
-                ordered=variable_metadata[name]["ordered"],
-            )
-            redacted_data[name] = redacted_data[name].astype(cat_type)
-
+    redacted_data = prepare_redacted_data(model, collated_assessment, kwargs["aggfunc"])
     return redacted_data
 
 

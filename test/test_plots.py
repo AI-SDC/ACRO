@@ -7,13 +7,96 @@ import shutil
 
 import numpy as np
 import pandas as pd
+import pytest
 import statsmodels.api as sm
 
 from acro import ACRO
+from acro.acro_plots import Plots
 from acro.acro_tables import _rounded_survival_table
 from acro.record import Records
 
 PATH: str = "RES_PYTEST"
+
+
+def test_plot_init_defaults():
+    """Test plots have mitigation='none' and suppress=False by default."""
+    plots = Plots()
+    assert plots.mitigation == "none"
+    assert plots.suppress is False
+    assert plots.federated is False
+    assert plots._federated_evidence == {}
+
+
+def test_plot_init_with_suppress_true():
+    """Test suppress=True sets mitigation to 'suppress' and suppress to True."""
+    plots = Plots(suppress=True)
+    assert plots.mitigation == "suppress"
+    assert plots.suppress is True
+
+
+def test_mitigation_round(caplog):
+    """Test mitigation=round."""
+    plots = Plots(mitigation="round")
+
+    assert plots.mitigation == "none"
+    assert plots.suppress is False
+    assert "only mitigation available for plots is 'suppress'" in caplog.text
+
+
+def test_unknown_mitigation(caplog):
+    """Test unknown mitigation."""
+    plots = Plots(mitigation="delete")
+
+    assert plots.mitigation == "none"
+    assert plots.suppress is False
+    assert "don't recognise the mitigation 'delete'" in caplog.text
+
+
+def test_suppress_setter_toggles_mitigation():
+    """Test setting suppress=True sets 'suppress'; setting suppress=False clears it to 'none'."""
+    plots = Plots()
+
+    plots.suppress = True
+    assert plots.mitigation == "suppress"
+    assert plots.suppress is True
+
+    plots.suppress = False
+    assert plots.mitigation == "none"
+    assert plots.suppress is False
+
+
+def test_suppress_false_keeps_non_suppress_mitigation():
+    """Test setting suppress=False does not overwrite a mitigation that is not 'suppress'."""
+    plots = Plots()
+    plots._mitigation = "round"
+
+    plots.suppress = False
+    assert plots._mitigation == "round"
+    assert plots.suppress is False
+
+
+def create_mock_line_plot_data(
+    repeats_per_year: dict[int, int] | int = 20, seed: int = 42
+) -> pd.DataFrame:
+    """Create a synthetic long DataFrame with year, category, and performance_score."""
+    rng = np.random.default_rng(seed)
+    years = [2020, 2021, 2022, 2023]
+    categories = ["Engineering", "Marketing", "Sales"]
+    base = pd.MultiIndex.from_product(
+        [years, categories], names=["year", "category"]
+    ).to_frame(index=False)
+
+    if isinstance(repeats_per_year, int):
+        df = base.loc[base.index.repeat(repeats_per_year)].reset_index(drop=True)
+    else:
+        row_repeats = base["year"].map(repeats_per_year)
+        df = base.loc[base.index.repeat(row_repeats)].reset_index(drop=True)
+
+    df["performance_score"] = rng.normal(loc=75, scale=10, size=len(df))
+    return df
+
+
+BASE_line_plot_DF = create_mock_line_plot_data(repeats_per_year=20, seed=42)
 
 
 def create_mock_survival_data(seed: int = 42) -> pd.DataFrame:
@@ -355,166 +438,98 @@ def test_hist_empty_data(caplog):
     assert result is None
 
 
-def test_line_chart_non_disclosive(acro):
+def test_line_chart_non_disclosive(acro, cleanup_path):
     """Test a non-disclosive line chart."""
-    shutil.rmtree("acro_artifacts", ignore_errors=True)
     filename = os.path.normpath("acro_artifacts/line_0.png")
 
-    # Create a synthetic dataset
-    np.random.seed(42)
-    years = [2020, 2021, 2022, 2023]
-    categories = ["Engineering", "Marketing", "Sales"]
-    df = pd.MultiIndex.from_product(
-        [years, categories], names=["year", "category"]
-    ).to_frame(index=False)
-    df = df.loc[df.index.repeat(20)].reset_index(drop=True)
-    df["performance_score"] = np.random.normal(loc=75, scale=10, size=len(df))
-
-    result = acro.lineplot(df, "year", "performance_score")
+    result = acro.lineplot(BASE_line_plot_DF, "year", "performance_score")
     assert os.path.normpath(result) == filename
-    # assert os.path.exists(filename)
-    acro.add_exception("output_0", "Let me have it")
+
     results: Records = acro.finalise(path=PATH)
     output_0 = results.get_index(0)
     assert output_0.output == [filename]
     assert output_0.status == "pass"
-    shutil.rmtree(PATH, ignore_errors=True)
 
 
-def test_line_chart_disclosive(acro):
-    """Test a disclosive line chart."""
-    shutil.rmtree("acro_artifacts", ignore_errors=True)
-    _ = os.path.normpath("acro_artifacts/line_0.png")
+@pytest.mark.parametrize("hue", [None, "category"])
+def test_line_chart_disclosive(acro, cleanup_path, caplog, hue):
+    """Test disclosive line charts with suppression enabled, with and without hue."""
+    df = create_mock_line_plot_data(
+        repeats_per_year={2020: 4, 2021: 1, 2022: 1, 2023: 10}, seed=42
+    )
 
-    # Create a synthetic dataset
-    np.random.seed(42)
-    years = [2020, 2021, 2022, 2023]
-    categories = ["Engineering", "Marketing", "Sales"]
-    repeats_per_year = {
-        2020: 4,
-        2021: 1,
-        2022: 1,
-        2023: 10,
-    }
-    base = pd.MultiIndex.from_product(
-        [years, categories], names=["year", "category"]
-    ).to_frame(index=False)
-    row_repeats = base["year"].map(repeats_per_year)
-    df = base.loc[base.index.repeat(row_repeats)].reset_index(drop=True)
-    df["performance_score"] = np.random.normal(loc=75, scale=10, size=len(df))
+    _ = acro.lineplot(df, "year", "performance_score", hue=hue)
+    output_0 = acro.results.get_index(-1)
 
-    acro = ACRO()
-    acro.enable_suppression()
-
-    _ = acro.lineplot(df, "year", "performance_score")
-    # acro.add_exception("output_0", "Let me have it")
-    results = acro.results  # results: Records = acro.finalise(path=PATH)
-    output_0 = results.get_index(-1)
-    summary = output_0.summary
-    assert "Line chart partially redacted." in summary, f"acro results is {output_0}"
+    assert "Line chart partially redacted." in output_0.summary, (
+        f"acro results is {output_0}"
+    )
+    assert (
+        "Please note: missing markers or gaps along the x-axis"
+        " indicate that data points failing disclosure control checks were"
+        " redacted. The suppressed line plot joins neighbouring non-redacted points."
+        in caplog.text
+    )
     assert output_0.status == "review"
-    shutil.rmtree(PATH, ignore_errors=True)
-    shutil.rmtree("acro_artifacts", ignore_errors=True)
 
 
-def test_line_chart_with_hue_disclosive(acro, caplog):
-    """Test a disclosive line chart."""
-    shutil.rmtree("acro_artifacts", ignore_errors=True)
-    _ = os.path.normpath("acro_artifacts/line_0.png")
-
-    # Create a synthetic dataset
-    np.random.seed(42)
-    years = [2020, 2021, 2022, 2023]
-    categories = ["Engineering", "Marketing", "Sales"]
-    repeats_per_year = {
-        2020: 4,
-        2021: 1,
-        2022: 1,
-        2023: 10,
-    }
-    base = pd.MultiIndex.from_product(
-        [years, categories], names=["year", "category"]
-    ).to_frame(index=False)
-    row_repeats = base["year"].map(repeats_per_year)
-    df = base.loc[base.index.repeat(row_repeats)].reset_index(drop=True)
-    df["performance_score"] = np.random.normal(loc=75, scale=10, size=len(df))
-
-    acro = ACRO()
-    acro.enable_suppression()
-
-    _ = acro.lineplot(df, "year", "performance_score", hue="category")
-    # acro.add_exception("output_0", "Let me have it")
-    results = acro.results  # results: Records = acro.finalise(path=PATH)
-    output_0 = results.get_index(-1)
-    summary = output_0.summary
-    assert "Line chart partially redacted." in summary, f"acro results is {output_0}"
-    assert output_0.status == "review"
-    shutil.rmtree(PATH, ignore_errors=True)
-    shutil.rmtree("acro_artifacts", ignore_errors=True)
-
-
-def test_line_chart_federated_returns_none(data):
-    """Line() in federated mode stores evidence and returns None."""
-    np.random.seed(42)
+def test_line_chart_estimator_none(acro, caplog):
+    """Test line chart without estimator gives a warning."""
     df = pd.DataFrame(
         {
-            "year": [2020, 2021, 2022, 2023] * 15,
-            "score": np.random.normal(loc=75, scale=8, size=60),
+            "year": [2020, 2020, 2021, 2021],
+            "performance_score": [70.0, 75.0, 80.0, 85.0],
         }
     )
+    result = acro.lineplot(df, "year", "performance_score", estimator=None)
+    assert result is None
+    assert (
+        "ACRO lineplot does not support unaggregated points (estimator=None)"
+        in caplog.text
+    )
+
+
+def test_line_chart_federated_returns_none():
+    """Line() in federated mode stores evidence and returns None."""
     acro_obj = ACRO(federated=True)
-    result = acro_obj.lineplot(df, "year", "score")
+    result = acro_obj.lineplot(BASE_line_plot_DF, "year", "performance_score")
     assert result is None
     assert "output_0" in acro_obj._federated_evidence
     assert len(acro_obj.results.results) == 0
 
 
-def test_line_chart_blocked_extension(data):
+def test_line_chart_blocked_extension():
     """Line() with a blocked extension returns None."""
-    np.random.seed(42)
-    df = pd.DataFrame(
-        {
-            "year": [2020, 2021, 2022, 2023] * 15,
-            "score": np.random.normal(loc=75, scale=8, size=60),
-        }
-    )
     acro_obj = ACRO(suppress=True)
     acro_obj.results.blocked_extensions = [".png"]
-    result = acro_obj.lineplot(df, "year", "score", filename="line.png")
+    result = acro_obj.lineplot(
+        BASE_line_plot_DF, "year", "performance_score", filename="line.png"
+    )
     assert result is None
     assert len(acro_obj.results.results) == 0
 
 
-def test_line_chart_records_output_non_disclosive(data):
+def test_line_chart_records_output_non_disclosive():
     """Line() on non-disclosive data records output with correct type."""
-    np.random.seed(42)
-    df = pd.DataFrame(
-        {
-            "year": [2020, 2021, 2022, 2023] * 15,
-            "score": np.random.normal(loc=75, scale=8, size=60),
-        }
-    )
     acro_obj = ACRO(suppress=False)
-    acro_obj.lineplot(df, "year", "score")
+    acro_obj.lineplot(BASE_line_plot_DF, "year", "performance_score")
     output = acro_obj.results.get_index(0)
     assert output.output_type == "line plot"
     assert output.status in ("pass", "review")
 
 
 def test_line_chart_wide_data(acro, caplog):
-    """Test lineplot() with wide data would give a warning."""
-    np.random.seed(42)
-    years = np.repeat([2020, 2021, 2022, 2023], 20)
-    wide_df = pd.DataFrame(
-        {
-            "Engineering": np.random.normal(loc=75, scale=10, size=len(years)),
-            "Marketing": np.random.normal(loc=72, scale=10, size=len(years)),
-            "Sales": np.random.normal(loc=74, scale=10, size=len(years)),
-        },
-        index=pd.Index(years, name="year"),
+    """Test lineplot() with wide data gives a warning."""
+    wide_df = BASE_line_plot_DF.pivot_table(
+        index="year", columns="category", values="performance_score", aggfunc="mean"
     )
-    result = acro.lineplot(wide_df)
+    wide_df = pd.DataFrame(
+        np.tile(wide_df.values, (20, 1)),
+        index=pd.Index(np.repeat(wide_df.index.to_numpy(), 20), name="year"),
+        columns=wide_df.columns,
+    )
 
+    result = acro.lineplot(wide_df)
     assert result is None
     assert (
         "Each observation appears to represent a single row, which may indicate "

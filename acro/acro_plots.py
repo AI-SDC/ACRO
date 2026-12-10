@@ -138,6 +138,10 @@ class Plots:
         x: str | None = None,
         y: str | None = None,
         hue: str | None = None,
+        size: str | None = None,
+        style: str | None = None,
+        units: str | None = None,
+        weights: str | None = None,
         estimator: str | None = "mean",
         filename: str = "line.png",
         get_redacted_func=get_redacted_line_plot,
@@ -157,8 +161,16 @@ class Plots:
             The column for the x-axis.
         y : str | None
             The column for the y-axis.
-        hue:
+        hue : str | None
             Grouping variable that will produce lines with different colors. Can be either categorical or numeric, although color mapping will behave differently in latter case.
+        size : str | None
+            Grouping variable that will produce lines with different widths. Can be either categorical or numeric, although size mapping will behave differently in latter case.
+        style : str | None
+            Grouping variable that will produce lines with different dashes and/or markers. Can have a numeric dtype but will always be treated as categorical.
+        units : str | None = None
+            Grouping variable identifying sampling units. When used, a separate line will be drawn for each unit with appropriate semantics, but no legend entry will be added. Useful for showing distribution of experimental replicates when exact identities are not needed.
+        weights : str | None = None
+            Data values or column used to compute weighted estimation. Note that use of weights currently limits the choice of statistics to a ‘mean’ estimator and ‘ci’ errorbar.
         estimator:
             Method for aggregating across multiple observations of the y variable at the same x level. If None, all observations will be drawn.
         filename : str, default 'line.png'
@@ -179,42 +191,24 @@ class Plots:
 
         command: str = utils.get_command("lineplot()", stack())
 
-        # If the user ask to plot each point without aggregating -- fail
-        if estimator is None:
-            logger.warning(
-                "ACRO lineplot does not support unaggregated points (estimator=None) due"
-                " to potentially SDC risk. Please pass a supported estimator (e.g., 'mean') instead."
-            )
+        if not self._validate_lineplot_inputs(
+            data=data,
+            x=x,
+            hue=hue,
+            style=style,
+            size=size,
+            units=units,
+            weights=weights,
+            estimator=estimator,
+        ):
             return None
 
-        # Check if data appears pre-aggregated or has at most one observation per plotted point
-        if isinstance(data, pd.DataFrame) and not data.empty:
-            is_wide = x is None and len(data.columns) > 1
-            has_single_row_groups = False
-
-            if x is not None and x in data.columns:
-                group_cols = [x] + (
-                    [hue] if hue is not None and hue in data.columns else []
-                )
-                group_counts = data.groupby(
-                    group_cols, dropna=False, observed=False
-                ).size()
-                has_single_row_groups = (
-                    not group_counts.empty and (group_counts <= 1).all()
-                )
-
-            if is_wide or has_single_row_groups:
-                logger.warning(
-                    "Each observation appears to represent a single row, which may"
-                    " indicate pre-aggregated or potentially disclosive data. If"
-                    " applicable, provide raw, unaggregated data in long format to"
-                    " support full SDC checks."
-                )
-                return None
+        # Define the columns depending on which the grouping variables included in the function call
+        grouping_columns = [data[col] for col in (hue, style, size) if col is not None]
 
         model_details = TableModelDetails(
             index=[data[x]] if x is not None else None,
-            columns=[data[hue]] if hue is not None else None,
+            columns=grouping_columns if grouping_columns else None,
             values=data[y] if y is not None else None,
             thekwargs={"aggfunc": estimator},
             risk_appetite=self.sdc_checks.risk_appetite,
@@ -230,7 +224,7 @@ class Plots:
 
         # Organise the aggregated line plot points into a table
         point_table = self._build_point_table(
-            data=data, x=x, y=y, hue=hue, estimator=estimator
+            data=data, x=x, y=y, hue=hue, style=style, size=size, estimator=estimator
         )
 
         logger.info(
@@ -268,6 +262,8 @@ class Plots:
             x=x,
             y=y,
             hue=hue,
+            style=style,
+            size=size,
             estimator=estimator,
             ax=ax,
             **kwargs,
@@ -300,6 +296,59 @@ class Plots:
 
         return unique_filename
 
+    def _validate_lineplot_inputs(
+        self,
+        data: pd.DataFrame,
+        x: str | None,
+        hue: str | None,
+        style: str | None,
+        size: str | None,
+        units: str | None,
+        weights: str | None,
+        estimator: str | None,
+    ) -> bool:
+        """Return False and log a warning if inputs/parameters violate ACRO rules."""
+        if estimator is None:
+            logger.warning(
+                "ACRO lineplot does not support unaggregated points (estimator=None) due"
+                " to potentially disclosure risk. Please pass a supported estimator (e.g., 'mean') instead."
+            )
+            return False
+
+        if units is not None:
+            logger.warning(
+                "ACRO lineplot does not support `units` because `units` is "
+                "intended to plot a separate line per each unit (`estimator=None`), "
+                "which poses a potential disclosure risk."
+            )
+            return False
+
+        if weights is not None:
+            logger.warning("ACRO lineplot does not currently support `weights`.")
+            return False
+
+        if isinstance(data, pd.DataFrame) and not data.empty:
+            is_wide = x is None and len(data.columns) > 1
+            has_single_row_groups = False
+            grouping_cols = [col for col in (hue, style, size) if col is not None]
+            if x is not None and x in data.columns:
+                group_counts = data.groupby(
+                    [x] + grouping_cols, dropna=False, observed=False
+                ).size()
+                has_single_row_groups = (
+                    not group_counts.empty and (group_counts <= 1).all()
+                )
+            if is_wide or has_single_row_groups:
+                logger.warning(
+                    "Each observation appears to represent a single row, which may"
+                    " indicate pre-aggregated or potentially disclosive data. If"
+                    " applicable, provide raw, unaggregated data in long format to"
+                    " support full SDC checks."
+                )
+                return False
+
+        return True
+
     def _build_point_table(
         self,
         data: DataFrame,
@@ -307,14 +356,18 @@ class Plots:
         y: str | None,
         hue: str | None,
         estimator: str | None,
+        style: str | None = None,
+        size: str | None = None,
     ) -> DataFrame:
         """Create a table showing the plotted points in a line plot."""
         index_arg = data[x] if x is not None else pd.Series(data.index, name="index")
 
-        if hue is not None:
-            cols_arg = data[hue]
+        group_cols = [col for col in (hue, style, size) if col is not None]
+        if len(group_cols) == 1:
+            cols_arg = data[group_cols[0]]
+        elif len(group_cols) > 1:
+            cols_arg = [data[col] for col in group_cols]
         else:
-            # add a constant column to do the crosstab
             default_col_name = (
                 data[y].name if y is not None and data[y].name is not None else "all"
             )
@@ -329,7 +382,8 @@ class Plots:
             aggfunc=estimator,
             dropna=False,
         )
-        if hue is None:
+
+        if not group_cols:
             table.columns.name = None
 
         return table

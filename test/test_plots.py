@@ -473,20 +473,84 @@ def test_line_chart_disclosive(acro, cleanup_path, caplog, hue):
     assert output_0.status == "review"
 
 
-def test_line_chart_estimator_none(acro, caplog):
-    """Test line chart without estimator gives a warning."""
-    df = pd.DataFrame(
-        {
-            "year": [2020, 2020, 2021, 2021],
-            "performance_score": [70.0, 75.0, 80.0, 85.0],
-        }
+def test_line_chart_hue_style_size_non_disclosive(acro, cleanup_path):
+    """Test lineplot with hue, style, and size together on non-disclosive data."""
+    df = create_mock_line_plot_data(repeats_per_year=60, seed=42)
+    df["region"] = np.tile(["UK", "EU"], len(df) // 2)
+    df["tier"] = np.tile(["Junior", "Senior"], len(df) // 2)
+
+    filename = os.path.normpath("acro_artifacts/line_0.png")
+    acro.lineplot(
+        df,
+        x="year",
+        y="performance_score",
+        hue="category",
+        style="region",
+        size="tier",
     )
-    result = acro.lineplot(df, "year", "performance_score", estimator=None)
+
+    results: Records = acro.finalise(path=PATH)
+    output_0 = results.get_index(0)
+    assert output_0.output == [filename]
+    assert output_0.status == "pass"
+
+
+def test_line_chart_hue_style_size_partially_disclosive(acro, cleanup_path, caplog):
+    """Test lineplot with hue, style, and size where some combinations are disclosive."""
+    df = create_mock_line_plot_data(
+        repeats_per_year={2020: 60, 2021: 60, 2022: 2, 2023: 60},
+        seed=42,
+    )
+    df["region"] = np.tile(["UK", "EU"], len(df) // 2)
+    df["tier"] = np.tile(["Junior", "Senior"], len(df) // 2)
+
+    acro.lineplot(
+        df,
+        x="year",
+        y="performance_score",
+        hue="category",
+        style="region",
+        size="tier",
+    )
+    output_0 = acro.results.get_index(-1)
+    assert "Line chart partially redacted." in output_0.summary
+    assert (
+        "Please note: missing markers or gaps along the x-axis"
+        " indicate that data points failing disclosure control checks were"
+        " redacted. The suppressed line plot joins neighbouring non-redacted points."
+        in caplog.text
+    )
+    assert output_0.status == "review"
+
+
+def test_line_chart_estimator_none(acro, caplog):
+    """Test line chart without estimator logs a warning and returns None."""
+    result = acro.lineplot(
+        BASE_line_plot_DF, "year", "performance_score", estimator=None
+    )
     assert result is None
     assert (
         "ACRO lineplot does not support unaggregated points (estimator=None)"
         in caplog.text
     )
+
+
+def test_line_chart_units(acro, caplog):
+    """Test line chart with units logs a warning and returns None."""
+    df = BASE_line_plot_DF.assign(unit_id=np.arange(len(BASE_line_plot_DF)) % 12)
+
+    result = acro.lineplot(df, "year", "performance_score", units="unit_id")
+    assert result is None
+    assert "ACRO lineplot does not support `units`" in caplog.text
+
+
+def test_line_chart_weights(acro, caplog):
+    """Lineplot with weights logs a warning and returns None."""
+    df = BASE_line_plot_DF.assign(weight=1.0)
+
+    result = acro.lineplot(df, "year", "performance_score", weights="weight")
+    assert result is None
+    assert "ACRO lineplot does not currently support `weights`." in caplog.text
 
 
 def test_line_chart_federated_returns_none():
@@ -519,7 +583,7 @@ def test_line_chart_records_output_non_disclosive():
 
 
 def test_line_chart_wide_data(acro, caplog):
-    """Test lineplot() with wide data gives a warning."""
+    """Test lineplot() with wide data logs a warning and returns None."""
     wide_df = BASE_line_plot_DF.pivot_table(
         index="year", columns="category", values="performance_score", aggfunc="mean"
     )

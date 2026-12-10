@@ -18,6 +18,7 @@ logger = logging.getLogger("acro")
 # Lives here so both :mod:`acro.acro_tables` and :mod:`acro.acro_stata_parser`
 # can share a single source of truth.
 ALLOWED_MITIGATIONS: frozenset[str] = frozenset({"none", "suppress", "round"})
+ALLOWED_PLOT_MITIGATIONS: frozenset[str] = frozenset({"none", "suppress"})
 
 
 def is_blocked_extension(filename: str, blocked_extensions: list[str]) -> bool:

@@ -12,6 +12,7 @@ from typing import Any
 import yaml
 
 from . import acro_tables, sdcchecks
+from .acro_plots import Plots
 from .acro_regression import Regression
 from .acro_tables import Tables
 from .record import Records
@@ -22,7 +23,7 @@ logger = logging.getLogger("acro")
 warnings.simplefilter(action="ignore", category=FutureWarning)
 
 
-class ACRO(Tables, Regression):
+class ACRO(Tables, Regression, Plots):
     """ACRO: Automatic Checking of Research Outputs.
 
     Attributes
@@ -108,6 +109,7 @@ class ACRO(Tables, Regression):
         """
         Tables.__init__(self, suppress=suppress, mitigation=mitigation)
         Regression.__init__(self, config)
+        Plots.__init__(self, suppress=suppress, mitigation=mitigation)
         self._federated_override = federated  # applied after yaml is loaded
         self.config: dict[str, Any] = {}
         path: pathlib.Path = pathlib.Path(__file__).with_name(config + ".yaml")

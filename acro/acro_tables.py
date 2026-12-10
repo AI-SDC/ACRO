@@ -22,6 +22,7 @@ from .table_utils import (
     aggfunc_to_strings,
     append_rounded_margins,
     axis_to_list,
+    build_federated_evidence,
     collate_risk_assessments,
     get_debugging_table_analysis,
     get_redacted_pivottable,
@@ -72,47 +73,6 @@ class Tables:
         self.sdc_checks = SDCChecks({})
         self.federated: bool = False
         self._federated_evidence: dict = {}
-
-    def _store_federated_evidence(
-        self,
-        uid: str,
-        command: str,
-        analysis_names: list,
-        evidence: SDCEvidence,
-    ) -> None:
-        """Accumulate evidence for a single output when running in federated mode.
-
-        Parameters
-        ----------
-        uid : str
-            The output identifier that will be written to evidence.json
-            (e.g. ``"output_0"``).
-        command : str
-            The researcher's original command string (for traceability).
-        analysis_names : list[str]
-            Names of the analyses performed (e.g. ``["FrequencyTable"]``).
-        evidence : SDCEvidence
-            The collected evidence object to serialise.
-        """
-        tables: dict[str, str] = {}
-        for name, df in evidence.interim_tables.items():
-            tables[name] = df.to_csv()
-
-        dof_val = None
-        if evidence.dof is not None:
-            dof_val = (
-                evidence.dof.to_csv()
-                if isinstance(evidence.dof, pd.DataFrame)
-                else evidence.dof
-            )
-
-        self._federated_evidence[uid] = {
-            "command": command,
-            "analysis_names": analysis_names,
-            "variable_types": evidence.variable_type_dict,
-            "dof": dof_val,
-            "interim_tables": tables,
-        }
 
     @property
     def mitigation(self) -> str:
@@ -265,7 +225,11 @@ class Tables:
 
         if self.federated:
             uid = f"output_{self.results.output_id}"
-            self._store_federated_evidence(uid, command, analysis_names, evidence)
+            self._federated_evidence[uid] = build_federated_evidence(
+                command=command,
+                analysis_names=analysis_names,
+                evidence=evidence,
+            )
             self.results.output_id += 1
             return table
 
@@ -345,7 +309,11 @@ class Tables:
 
         if self.federated:
             uid = f"output_{self.results.output_id}"
-            self._store_federated_evidence(uid, command, analysis_names, evidence)
+            self._federated_evidence[uid] = build_federated_evidence(
+                command=command,
+                analysis_names=analysis_names,
+                evidence=evidence,
+            )
             self.results.output_id += 1
             return True, ManyChecksResults()
 
@@ -715,7 +683,11 @@ class Tables:
 
         if self.federated:
             uid = f"output_{self.results.output_id}"
-            self._store_federated_evidence(uid, command, [analysis], evidence)
+            self._federated_evidence[uid] = build_federated_evidence(
+                command=command,
+                analysis_names=[analysis],
+                evidence=evidence,
+            )
             self.results.output_id += 1
             if output == "table":
                 return survival_table

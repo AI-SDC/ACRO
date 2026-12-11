@@ -1,6 +1,6 @@
 # Design Brief: Ontology-Driven ACRO
 
-> **Status**: Describes the current ACRO design and federated evidence export. Trusted aggregator processing is a proposed integration, not an ACRO feature.
+> **Status**: Describes the current ACRO design and its standalone and federated evidence workflows.
 
 ## Table of Contents
 
@@ -20,10 +20,8 @@
 8. [Internal Function Reference](#internal-function-reference)
 9. [Execution Workflows](#execution-workflows)
 10. [Shared Functionality](#shared-functionality)
-11. [Federated Evidence and Trusted Aggregator](#federated-evidence-and-trusted-aggregator)
-12. [Extending ACRO](#extending-acro)
-13. [Appendix A: Glossary](#appendix-a-glossary)
-14. [Appendix B: Evidence Bundle Reference](#appendix-b-evidence-bundle-reference)
+11. [Extending ACRO](#extending-acro)
+12. [Appendix: Glossary](#appendix-glossary)
 
 ---
 
@@ -49,31 +47,31 @@ The previous ACRO versions had significant architectural limitations that made t
 
 **Problem 4: Centralized Architecture**
 - Couldn't separate evidence collection from check logic
-- Could not export evidence for later federated assessment
+- Earlier versions coupled evidence collection and check execution
 - Both processes had to happen simultaneously in standalone mode
 
 ## Chosen Solution
 
-The solution centers on an **ontology-driven architecture** that separates concerns and supports later federated evidence handoff:
+ACRO uses ontology-derived lookup data to select checks and gather the evidence they require. Its design separates evidence generation from disclosure checking.
 
 ### 1. Formal Ontology Integration
 
-ACRO uses lookup data derived from the **statbarnsdc ontology** (w3id.org/statbarnsdc). The packaged JSON files are loaded during session initialization. This enables:
-- Analysis types are specified by ontology reference, not hard-coded
-- Automatically determines applicable statbarns (statistical disclosure categories), risks, checks, and mitigations
-- All evidence collection and checking logic is ontology-aligned
+ACRO uses packaged lookup data derived from the **statbarnsdc ontology** (w3id.org/statbarnsdc). SDCChecks loads these files during session initialization. The lookup data lets ACRO:
+- Map analysis names to ontology entries
+- Select applicable statbarns (statistical disclosure categories), risks, checks, and mitigations
+- Keep check selection and evidence requirements in packaged lookup data
 
-Since TRE airlock procedures prevent on-the-fly web access, we provide `ontology_handler.py` that pre-generates four JSON lookup tables:
-- **`analyses.json`**: Maps 20+ analysis types (OLS, GLM, Histogram, Crosstab, etc.) to their properties
-- **`checks.json`**: Defines 8 ontology check types with evidence requirements (mapped alongside `MissingCheck` and `AllSameValuesCheck` in `sdcchecks.py`)
+The ontology_handler.py utility generates four JSON lookup files before packaging. ACRO reads these local files at runtime and does not need network access to the ontology.
+- **analyses.json**: Maps ACRO analysis names, such as OLS, histogram, and crosstab, to their ontology properties
+- **checks.json**: Lists the evidence required by each ontology check. SDCChecks maps check names to their Python implementations.
 - **`statbarns.json`**: Risk categories and mitigation strategies per analysis type
 - **`risks.json`**: Risk level definitions and severity mappings
 
-These JSON files are included in releases and accessible within the TRE. This design keeps the knowledge representation separate from Python logic. The packaged JSON lookup data is generated from the ontology and included in ACRO releases.
+The four lookup files are included in ACRO releases for use inside the TRE.
 
 ### 2. Dimension Preservation
 
-We now enforce `dropna=False` on the `crosstab` and `pivot_table` calls ACRO makes (including the evidence-gathering calls in `table_utils.py`), preventing loss of dimension values when cells are empty. This combined with `CategoricalDtype` means sparse combinations survive redaction.
+We now enforce `dropna=False` on the `crosstab` and `pivot_table` calls ACRO makes (including the evidence-gathering calls in `table_utils.py`), preventing loss of dimension values when cells are empty. Together with `CategoricalDtype`, this preserves sparse combinations during redaction.
 
 ### 3. Record-Level Redaction
 
@@ -90,7 +88,7 @@ Evidence collection and logical testing are now separate operations:
 - **Evidence collection**: Gathers data needed for checks (counts, DoF, etc.)
 - **Logical testing**: Applies decision rules to evidence
 
-This separation supports federated evidence export. ACRO can write evidence for later processing, while standalone mode collects evidence and runs checks in sequence. ACRO itself does not implement the aggregator.
+In standalone mode, ACRO collects evidence and runs the applicable checks in sequence. Federated mode writes the evidence without running local checks.
 
 ## Flowchart
 
@@ -213,14 +211,14 @@ Manages the evidence collection and check execution pipeline, with associated da
 
 **3. Evidence & Checking Separation**
 
-Unlike the old architecture where these happened together, now they're distinct phases. Federated mode serializes evidence for later processing without running checks locally. ACRO provides the evidence export; the aggregator and evidence import are outside this package.
+Unlike the old architecture, evidence collection and checking are distinct phases. In federated mode, ACRO writes evidence without running checks locally.
 
 **4. Support Modules**
 
 - **`table_utils.py`**: Utilities for table redaction, risk collation, rounding, and query generation (moved from the bloated `acro_tables.py`)
 - **`sdc_agg_funcs.py`**: SDC-specific aggregation functions used as evidence-gathering probes inside pandas crosstab/pivot_table calls, plus DoF helpers for statsmodels and lifelines
 - **`tablemodeldetails.py`**: Concrete class providing a unified interface for all table-based analyses
-- **`ontology_handler.py`**: Pre-release utility that generates the JSON lookup tables (`analyses.json`, `checks.json`, `statbarns.json`, `risks.json`) from the formal ontology
+- **analyses.json**: Maps ACRO analysis names, such as OLS, histogram, and crosstab, to their ontology properties
 - **`utils.py`**: Shared session utilities used by `acro_tables.py`, `acro_regression.py`, `tablemodeldetails.py`, and `table_utils.py`, including `get_command()`, `get_catdtype()`, `is_blocked_extension()`, `get_unique_artefact_filename()`, `prettify_table_string()`, and `ALLOWED_MITIGATIONS`
 
 ---
@@ -249,11 +247,11 @@ Regression wrappers collect the model evidence, including residual degrees of fr
 
 ### Core Architecture Components
 
-- Ontology-driven check selection via pre-generated JSON lookup tables (`analyses.json`, `checks.json`, `statbarns.json`, `risks.json`)
+- **analyses.json**: Maps ACRO analysis names, such as OLS, histogram, and crosstab, to their ontology properties
 - `TableModelDetails` concrete class unifying all table-based analyses (`crosstab`, `pivot_table`, `hist`, `pie`, `surv_func`)
 - `SDCChecks` / `SDCEvidence` / `ChecksResults` / `ManyChecksResults` dataclass pipeline
 - Separated evidence collection and check execution phases
-- Federated mode: evidence manifest and CSV export for later processing. ACRO does not implement evidence import or aggregation.
+- Federated mode: ACRO writes an evidence manifest and CSV files without running checks locally.
 
 ### Data Processing Features
 
@@ -319,7 +317,7 @@ This list describes test responsibilities. It does not claim every source line i
 
 ## Internal Function Reference
 
-This section lists the functions that define the main execution paths. It is a focused design reference, not a copy of every source docstring.
+The table summarizes the main functions by module, role, inputs, return values, and dependencies.
 
 | Function and module | Responsibility | Key parameters | Return value | Main dependencies |
 |---|---|---|---|---|
@@ -418,35 +416,6 @@ surv_func has its own Kaplan-Meier evidence and output handling. It does not use
 
 Crosstabs, pivot tables, and visualisations share evidence selection and check routing only when their analysis model can provide the required evidence. Their output creation and mitigation paths are not identical.
 
-## Federated Evidence and Trusted Aggregator
-
-### Current ACRO behavior
-
-In federated mode, ACRO collects evidence and stores it in the session. ACRO.finalise writes evidence.json, the CSV files referenced by its manifest, and config.json. The manifest describes each output, its analysis names, variable types, degrees of freedom, and interim-table file references.
-
-This is an export path, not aggregation. The existing load_records function loads standard ACRO results. ACRO does not currently import federated evidence bundles, combine evidence from several sites, or run a trusted aggregator service.
-
-### Proposed aggregator boundary
-
-A separate trusted aggregator could receive site bundles, validate their structure and compatibility, combine only compatible evidence, and coordinate checks on the combined evidence. ACRO's ontology mapping and check implementations are potential reuse points. The current bundle format does not provide import, cross-site validation, combination, or a multi-site assessment service. An adapter would need to turn validated combined evidence into the representation required by ACRO's checks.
-
-~~~mermaid
-flowchart LR
-  S1[Site 1 data] --> A1[ACRO evidence export]
-  S2[Site 2 data] --> A2[ACRO evidence export]
-  S3[Site 3 data] --> A3[ACRO evidence export]
-  A1 --> V[Separate aggregator validates bundles]
-  A2 --> V
-  A3 --> V
-  V --> C[Combine compatible evidence]
-  C --> R[Run agreed assessment]
-  R --> O[Return aggregate result and assessment record]
-~~~
-
-Before implementation, participating teams need to agree the evidence schema and version policy, transfer and authentication process, site and analysis compatibility rules, statistic-specific combination formulas, overlap assumptions, failure and partial-submission behavior, ACRO adapter boundary, ownership, deployment, audit requirements, and returned result format.
-
-Counts can be combined only when the cohort and counting definitions make that valid. Other statistics require their own combination rules. Evidence fields must not all be treated as additive counts.
-
 ## Extending ACRO
 
 A new analysis should reuse an existing processing path when the output semantics and evidence requirements match.
@@ -462,7 +431,7 @@ A new analysis should reuse an existing processing path when the output semantic
 
 Adding an analysis name to ontology data does not by itself implement its calculation, evidence generation, checks, or output storage.
 
-## Appendix A: Glossary
+## Appendix: Glossary
 
 | Term | Meaning in this document |
 |---|---|
@@ -470,14 +439,3 @@ Adding an analysis name to ontology data does not by itself implement its calcul
 | Evidence | Values ACRO collects to support disclosure checks, such as cell counts or degrees of freedom. |
 | Mitigation | A response to a disclosure concern, such as suppression or rounding. |
 | Federated mode | ACRO mode that exports evidence for later processing and skips local disclosure checks. |
-| Trusted aggregator | A proposed separate component that would validate and combine compatible evidence from participating sites. |
-
-## Appendix B: Evidence Bundle Reference
-
-| Item | Contents or role |
-|---|---|
-| evidence.json | Manifest with ACRO and tool version information and output entries describing analysis names, variable metadata, degrees of freedom, and evidence-file references. |
-| Referenced CSV files | Interim evidence tables, and a degrees-of-freedom table when DoF is serialized as a table. |
-| config.json | ACRO configuration used for the session. It is written alongside the bundle. |
-
-ACRO writes this bundle but does not currently provide a function to import and combine bundles from multiple sites.

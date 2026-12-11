@@ -1,6 +1,6 @@
 # Design Brief: Ontology-Driven ACRO
 
-> **Status**: Complete refactoring to support federated statistical disclosure control with formal ontology alignment
+> **Status**: Describes the current ACRO design and federated evidence export. Trusted aggregator processing is a proposed integration, not an ACRO feature.
 
 ## Table of Contents
 
@@ -16,10 +16,15 @@
    - [Testing & Validation Infrastructure](#testing--validation-infrastructure)
    - [Developer Experience Features](#developer-experience-features)
    - [Backward Compatibility & Migration](#backward-compatibility--migration)
-7. [Test Coverage: test_sdcchecks.py](#test-coverage-table)
-   - [Test Coverage Table](#test-coverage-table)
-   - [Coverage Against Components](#test-coverage-against-system-components)
-   - [Unit Test Coverage](#unit-test-coverage)
+7. [Test Architecture and Coverage](#test-architecture-and-coverage)
+8. [Internal Function Reference](#internal-function-reference)
+9. [Execution Workflows](#execution-workflows)
+10. [Shared Functionality](#shared-functionality)
+11. [Federated Evidence and Trusted Aggregator](#federated-evidence-and-trusted-aggregator)
+12. [Extending ACRO](#extending-acro)
+13. [Appendix A: Glossary](#appendix-a-glossary)
+14. [Appendix B: Evidence Bundle Reference](#appendix-b-evidence-bundle-reference)
+15. [References](#references)
 
 ---
 
@@ -45,16 +50,16 @@ The previous ACRO versions had significant architectural limitations that made t
 
 **Problem 4: Centralized Architecture**
 - Couldn't separate evidence collection from check logic
-- Made federation with Trusted Aggregators impossible
+- Could not export evidence for later federated assessment
 - Both processes had to happen simultaneously in standalone mode
 
 ## Chosen Solution
 
-The solution centers on **ontology-driven architecture** that separates concerns and enables federation:
+The solution centers on an **ontology-driven architecture** that separates concerns and supports later federated evidence handoff:
 
 ### 1. Formal Ontology Integration
 
-Code now reads domain knowledge on session initialization from the **statbarnsdc ontology** (w3id.org/statbarnsdc). This enables:
+ACRO uses lookup data derived from the **statbarnsdc ontology** (w3id.org/statbarnsdc). The packaged JSON files are loaded during session initialization. This enables:
 - Analysis types are specified by ontology reference, not hard-coded
 - Automatically determines applicable statbarns (statistical disclosure categories), risks, checks, and mitigations
 - All evidence collection and checking logic is ontology-aligned
@@ -65,7 +70,7 @@ Since TRE airlock procedures prevent on-the-fly web access, we provide `ontology
 - **`statbarns.json`**: Risk categories and mitigation strategies per analysis type
 - **`risks.json`**: Risk level definitions and severity mappings
 
-These JSON files are included in releases and accessible within the TRE. This design decouples knowledge representation from code—when SDC protocols evolve, only the ontology and JSON files change.
+These JSON files are included in releases and accessible within the TRE. This design keeps the knowledge representation separate from Python logic. The packaged JSON lookup data is generated from the ontology and included in ACRO releases.
 
 ### 2. Dimension Preservation
 
@@ -78,7 +83,7 @@ Instead of applying suppression masks, we:
 2. Remove those records
 3. Re-run the table creation process
 
-This leverages pandas' native computation to correctly recalculate marginal totals automatically—no manual marginal recalculation needed for means, medians, or other aggregation functions.
+ACRO reruns the table calculation on the remaining records. Pandas then recalculates the margins from those records.
 
 ### 4. Separated Evidence & Checking
 
@@ -86,7 +91,7 @@ Evidence collection and logical testing are now separate operations:
 - **Evidence collection**: Gathers data needed for checks (counts, DoF, etc.)
 - **Logical testing**: Applies decision rules to evidence
 
-This separation enables federation with Trusted Aggregators: evidence can be sent to an aggregator for checking, while standalone mode uses both steps sequentially.
+This separation supports federated evidence export. ACRO can write evidence for later processing, while standalone mode collects evidence and runs checks in sequence. ACRO itself does not implement the aggregator.
 
 ## Flowchart
 
@@ -135,8 +140,8 @@ flowchart LR
   end
   subgraph Output["Output"]
       direction TB
-      TheEvidence2@{ shape: bow-rect, label: "SDCEvidence instance." } -->K1{Using trusted aggregator?};
-      K1 -- YES --> K2[output to aggregator];
+      TheEvidence2@{ shape: bow-rect, label: "SDCEvidence instance." } -->K1{Federated mode?};
+      K1 -- YES --> K2[export evidence bundle];
       K1 -- NO -->  L{run checks on evidence};
       L -- pass --> M[add record to acro session];
       L -- fail and suppress --> N[identify and redact vulnerable records, rerun analysis];
@@ -164,7 +169,7 @@ The architecture required creating several new classes and components to support
 
 ### Key Components
 
-**1. TableModelDetails** — Standardized Interface for Tables
+**1. TableModelDetails** - Standardized Interface for Tables
 
 A concrete class that provides a unified interface for all table-based analyses (crosstab, pivot_table, histogram, pie, survival, etc.).
 
@@ -182,7 +187,7 @@ A concrete class that provides a unified interface for all table-based analyses 
   - `_get_variable_metadata(index, columns, values)`: combines `_get_axis_metadata()` for `index` and `columns` with the `values` measure entry into `variable_metadata`
 - **Impact**: Running checks that require different aggregation functions (e.g., count vs. sum) can reuse the same TableModelDetails instance
 
-**2. SDCChecks Class** — Risk Assessment Orchestration
+**2. SDCChecks Class** - Risk Assessment Orchestration
 
 Manages the evidence collection and check execution pipeline, with associated dataclasses:
 
@@ -209,7 +214,7 @@ Manages the evidence collection and check execution pipeline, with associated da
 
 **3. Evidence & Checking Separation**
 
-Unlike the old architecture where these happened together, now they're distinct phases. This is what enables the federated mode: evidence can be serialised and sent to a Trusted Aggregator without running checks locally.
+Unlike the old architecture where these happened together, now they're distinct phases. Federated mode serializes evidence for later processing without running checks locally. ACRO provides the evidence export; the aggregator and evidence import are outside this package.
 
 **4. Support Modules**
 
@@ -249,7 +254,7 @@ Regression wrappers collect the model evidence, including residual degrees of fr
 - `TableModelDetails` concrete class unifying all table-based analyses (`crosstab`, `pivot_table`, `hist`, `pie`, `surv_func`)
 - `SDCChecks` / `SDCEvidence` / `ChecksResults` / `ManyChecksResults` dataclass pipeline
 - Separated evidence collection and check execution phases
-- Federated mode: evidence serialisation to JSON for Trusted Aggregator workflows
+- Federated mode: evidence manifest and CSV export for later processing. ACRO does not implement evidence import or aggregation.
 
 ### Data Processing Features
 
@@ -271,9 +276,11 @@ Regression wrappers collect the model evidence, including residual degrees of fr
 
 ### Testing & Validation Infrastructure
 
-- `test_sdcchecks.py`: tests covering `SDCEvidence`, `SDCChecks`, and ontology-driven integration
-- `test_table_utils.py`: tests for redaction helpers, query generation, rounding, and mask alignment
-- `test_sdc_agg_funcs.py`: tests for all SDC-specific aggregation probes and DoF helpers
+- `test_ontology_handling.py`: tests ontology parsing and generation of lookup data
+- `test_sdcchecks.py`: tests evidence collection, analysis/check selection, and disclosure checks
+- `test_sdc_agg_funcs.py`: tests aggregation probes and degrees-of-freedom helpers
+- `test_federated.py` and `test_session_management.py`: test evidence export and serialization
+- `test_table_model_details.py` and `test_table_utils.py`: test table evidence, redaction, rounding, and mask handling
 
 ### Developer Experience Features
 
@@ -291,53 +298,198 @@ Regression wrappers collect the model evidence, including residual degrees of fr
 
 ---
 
-### Test Coverage Table
+## Test Architecture and Coverage
 
-> **Note**: A corresponding unit test file exists for each source file in the codebase. The table below highlights key infrastructure and integration tests; unit tests exist per source file while regression and table test suites effectively act as integration tests for end-to-end workflows.
+The ontology and disclosure-control design is tested across several modules. test_sdcchecks.py is one part of the coverage, not the sole ontology test.
 
-| # | Test Name | Category | What It Tests | What It Covers | Lines | Status |
-|---|-----------|----------|---------------|----------------|-------|--------|
-| 1 | `test_sdcevidence_populate_dof_else_branch` | Infrastructure | Fallback behavior for unknown model types | SDCEvidence.populate_dof() defensive programming | sdcchecks.py | Pass |
-| 2 | `test_get_table_sdc_duplicate_check_skipped` | Infrastructure | Deduplication across multiple analyses | get_table_sdc() deduplication | sdcchecks.py | Pass |
-| 3 | `test_get_table_sdc_minimumdofcheck_pass` | Infrastructure | DoF calculation for regressions | MinimumDoFCheck for OLS, DoF = 807 calculation, pass status | sdcchecks.py | Pass |
-| 4 | `test_sdcevidence_populate_from_list_tablemodel` | Infrastructure | Evidence collection mechanism | SDCEvidence.populate_from_list(), count_table in interim_tables, DoF DataFrame | SDCEvidence class | Pass |
-| 5 | `test_check_min_threshold_array_non_hist` | Infrastructure | Non-histogram array type handling | check_min_threshold() for array types, graceful handling | sdcchecks.py method | Pass |
-| 6 | `test_manual_check_unknown_model_type` | Infrastructure | Error handling for unknown model types | manual_check() validation, "insufficient" error message | sdcchecks.py method | Pass |
-| 7 | `test_check_nk_dominance_with_negatives` | Infrastructure | Negative value handling in NK-rule | check_nk_dominance() negative value detection | sdcchecks.py | Pass |
-| 8 | `test_check_ppercent_with_negatives` | Infrastructure | Negative value handling in p-ratio | check_ppercent_dominance() negative value detection | sdcchecks.py method | Pass |
-| 9 | `test_check_presence_of_zero_disclosive` | Infrastructure | Zero cell detection & flagging | PresenceOfZeroCheck instantiation, zeros_are_disclosive setting, sdc["cells"] | sdcchecks.py method | Pass |
-| 10 | `test_check_ppercent_dominance_violation` | Integration | P-ratio check identifies extreme dominance (20:1 ratio) | PPercentCheck end-to-end, status="review"/"fail", "p-ratio" in summary | ACRO API pipeline | Pass |
-| 11 | `test_check_ppercent_normal_pass` | Integration | P-ratio check passes balanced data | PPercentCheck false-positive prevention, "p-ratio" NOT in summary | ACRO API pipeline | Pass |
-| 12 | `test_check_ppercent_single_element` | Integration | P-ratio handles minimal data (1 row) | PPercentCheck edge case, threshold violation detection | ACRO API pipeline | Pass |
-| 13 | `test_check_nk_dominance_violation` | Integration | NK-rule identifies high concentration (100:1 ratio) | NKCheck end-to-end, status="review"/"fail", "nk-rule" in summary | ACRO API pipeline | Pass |
-| 14 | `test_check_nk_pass` | Integration | NK-rule passes balanced data | NKCheck false-positive prevention, "nk-rule" NOT in summary | ACRO API pipeline | Pass |
-| 15 | `test_check_min_threshold_below_threshold` | Integration | Threshold detects insufficient contributors (5 < 10) | MinimumThresholdCheck, status="fail" for low counts, "MinimumThresholdCheck" in summary | ACRO API pipeline | Pass |
-| 16 | `test_check_min_threshold_array_hist_pass` | Infrastructure | Histogram with enough records per bin (200 values, 5 bins) | check_min_threshold() for histogram arrays, status="pass" | sdcchecks.py method | Pass |
-| 17 | `test_check_min_threshold_array_hist_fail` | Infrastructure | Histogram with too few records per bin (200 values, 10 bins) | check_min_threshold() for histogram arrays, status="fail" | sdcchecks.py method | Pass |
+| Test module | Coverage relevant to the design |
+|---|---|
+| test/test_ontology_handling.py | Ontology graph parsing, ontology helper functions, expected ontology entries, and generation of analysis, statbarn, risk, and check lookup data. |
+| test/test_sdcchecks.py | SDCEvidence population, ontology-based check selection, evidence collection, individual disclosure checks, and combined results. |
+| test/test_sdc_agg_funcs.py | Aggregation probes and degrees-of-freedom helpers used to create evidence. |
+| test/test_federated.py | Federated mode, evidence storage for table and regression outputs, and evidence bundle export. |
+| test/test_session_management.py | Session result handling and serialization, including evidence manifest content. |
+| test/test_table_model_details.py and test/test_table_utils.py | Table dimensions, evidence tables, redaction, masks, rounding, and risk utilities. |
+| test/test_tables.py and test/test_tables_syntheticdata.py | Table analysis workflows and synthetic table cases. |
+| test/test_regressions.py | Regression wrappers and end-to-end processing. |
+| test/test_plots.py | Histogram, pie, and survival analysis behavior. |
+| test/test_utils.py and test/test_summary.py | Shared utility behavior and session summary generation. |
+| test/test_stata_interface.py and test/test_stata17_interface.py | Stata parsing and integration paths. |
 
-### Test Coverage Against System Components
+This list describes test responsibilities. It does not claim every source line is covered. Coverage percentages should come from an actual coverage run.
 
-| Component | Tests Covering It | Purpose |
-|-----------|------------------|---------|
-| **SDCEvidence** | 1, 2, 3, 4 | Evidence collection, DoF calculation, deduplication |
-| **ManyChecksResults.get_table_sdc()** | 2, 3 | Check deduplication, DoF validation |
-| **PPercentCheck** | 10, 11, 12 | P-ratio violation, pass, single element |
-| **NKCheck** | 13, 14 | Concentration violation, pass |
-| **MinimumThresholdCheck** | 5, 15, 16, 17 | Non-histogram array, below threshold, histogram pass and fail |
-| **Negative Values Handling** | 7, 8 | Both p-ratio and NK-rule with negatives |
-| **Zero Values Handling** | 9 | Zero cell detection and flagging |
-| **Error Messages** | 6 | "insufficient" for unknown model types |
-| **ACRO API Integration** | 10-15 | End-to-end workflows, crosstab() pipeline |
+## Internal Function Reference
 
-### Unit Test Coverage
+This section lists the functions that define the main execution paths. It is a focused design reference, not a copy of every source docstring.
 
-- `test/test_plots.py`: covers `hist()`, `surv_func()`, and `pie()` in `acro_tables.py`
-- `test/test_sdc_agg_funcs.py`: covers `sdc_agg_funcs.py`
-- `test/test_sdcchecks.py`: covers `sdcchecks.py`
-- `test/test_session_management.py` and `test/test_federated.py`: cover `acro.py`
-- `test/test_ontology_handling.py`: covers `ontology_handler.py`
-- `test/test_table_model_details.py`: covers `tablemodeldetails.py`
-- `test/test_table_utils.py`: covers `table_utils.py` (remaining hierarchical table branches covered by integration tests)
-- `test/test_stata_interface.py` and `test/test_stata17_interface.py`: cover `acro_stata_parser.py`
-- `test/test_regressions.py`: provides integration testing and orchestration
-- `test/test_tables.py`: provides integration testing and orchestration
+| Function and module | Responsibility | Key parameters | Return value | Main dependencies |
+|---|---|---|---|---|
+| ACRO.__init__ in acro/acro.py | Loads config and initializes shared records, SDCChecks, mitigation, and execution mode. | config, suppress, mitigation, round_base, federated. | None; initializes session state. | Tables, Regression, YAML config, Records, SDCChecks. |
+| ACRO.finalise in acro/acro.py | Writes normal results or federated evidence and config files. | path, ext, interactive. | Records, or None if destination exists. | Records serialization and JSON. |
+| Tables.crosstab in acro/acro_tables.py | Computes a cross-tabulation and routes it through shared table processing. | index, columns, values, rownames, colnames, aggfunc, margins, margins_name, dropna, normalize, show_suppressed. | pandas DataFrame. | pandas, axis_to_list, TableModelDetails, SDCChecks, table_utils. |
+| Tables.pivot_table in acro/acro_tables.py | Computes a pivot table and routes it through shared table processing. | data, values, index, columns, aggfunc, fill_value, margins, dropna, margins_name, observed, sort, kwargs. | pandas DataFrame. | pandas, TableModelDetails, SDCChecks, table_utils. |
+| Tables._process_table_output in acro/acro_tables.py | Shares evidence collection, standalone checks or federated storage, mitigation, and record creation for crosstab and pivot table. | method, command, table, model_details, aggfunc, margins, margins_name, get_redacted_func. | Processed pandas DataFrame. | SDCChecks, SDCEvidence, ManyChecksResults, table_utils, Records. |
+| Tables._process_analysis_output in acro/acro_tables.py | Collects evidence and routes histogram and pie workflows to federated storage or standalone checking. | command, analysis_names, model_details. | Tuple of federated-mode boolean and ManyChecksResults. | SDCChecks, SDCEvidence, Records. |
+| Tables.hist in acro/acro_tables.py | Creates a histogram and stores the plot output after evidence processing. | data, column, by_val, grid, xlabelsize, xrot, ylabelsize, yrot, axis, sharex, sharey, figsize, layout, bins, backend, legend, filename, kwargs. | File path string or None. | pandas, matplotlib, TableModelDetails, _process_analysis_output, Records. |
+| Tables.pie in acro/acro_tables.py | Creates a pie chart from a categorical column and processes its evidence. | data, column, filename, kwargs. | File path string or None. | pandas, matplotlib, TableModelDetails, _process_analysis_output, Records. |
+| Tables.surv_func in acro/acro_tables.py | Estimates a survival function, gathers Kaplan-Meier evidence, and checks locally or stores evidence for export. | time, status, output, entry, title, freq_weights, exog, bw_factor, filename. | DataFrame, result/path tuple, or None. | statsmodels, TableModelDetails, SDCChecks, survival helpers, Records. |
+| Regression.ols and Regression.olsr in acro/acro_regression.py | Fit OLS using arrays or a formula, then collect evidence and process fitted results. | ols: endog, exog, missing, hasconst, kwargs. olsr: formula, data, subset, drop_cols, args, kwargs. | Statsmodels RegressionResultsWrapper. | statsmodels, SDCChecks, _process_output, Records. |
+| Regression.logit, logitr, probit, and probitr in acro/acro_regression.py | Fit logit or probit models using arrays or formulas, then collect evidence and process results. | Array variants: endog, exog, missing, check_rank. Formula variants: formula, data, subset, drop_cols, args, kwargs. | Fitted statsmodels results wrapper. | statsmodels formula and model APIs, SDCChecks, _process_output, Records. |
+| Regression._process_output in acro/acro_regression.py | Stores evidence in federated mode; otherwise runs checks and records model summaries. | method, command, analysis_name, evidence, model, results. | None; updates session state. | SDCChecks, statsmodels, Records, get_summary_dataframes. |
+| SDCChecks.get_sdctokens_for_analysis in acro/sdcchecks.py | Resolves an analysis to its statbarn, risks, checks, and common mitigations. | statname. | Dictionary of SDC terms. | analyses.json, statbarns.json, risks.json. |
+| SDCChecks.get_evidence_forall_analyses in acro/sdcchecks.py | Resolves evidence needed across analyses and populates an evidence object. | analyses, model. | SDCEvidence. | checks.json, risk appetite, SDCEvidence.populate_from_list. |
+| SDCEvidence.populate_from_list in acro/sdcchecks.py | Collects requested interim tables and degrees-of-freedom evidence. | evidence_needed, model. | None; updates SDCEvidence. | TableModelDetails, sdc_agg_funcs, model attributes. |
+| SDCChecks.run_checks_for_analysis in acro/sdcchecks.py | Runs the selected check implementations for one analysis. | analysis_name, evidence, model. | ChecksResults. | check_to_method, individual checks, evidence, lookup data. |
+| get_redacted_table and get_redacted_pivottable in acro/table_utils.py | Find contributing records for disclosive cells, remove them, and recompute the table. | model, collated_assessment. | pandas DataFrame. | TableModelDetails, pandas, query and mask helpers. |
+| Records.add in acro/record.py | Adds an output and its assessment metadata to the session. | status, output_type, properties, sdc, fair, command, summary, outcome, output, comments. | None; updates Records. | Record and in-memory record collection. |
+| Records.finalise_evidence in acro/record.py | Writes evidence CSV files and creates the manifest returned for evidence.json. | path, evidence_store. | Manifest dictionary. | CSV serialization, tool metadata, package version. |
+
+Use the source docstrings for detailed types and optional argument meanings. This reference names the execution points that developers are most likely to follow or extend.
+
+## Execution Workflows
+
+### Table workflows
+
+Crosstab and pivot table construct TableModelDetails, compute the pandas table, and call _process_table_output. That method gathers evidence. Federated mode stores the evidence for export. Standalone mode runs the checks, applies configured mitigation when needed, and records the output.
+
+~~~mermaid
+sequenceDiagram
+  participant Caller
+  participant Tables
+  participant Details as TableModelDetails
+  participant SDC as SDCChecks and SDCEvidence
+  participant Utilities as table_utils
+  participant Records
+  Caller->>Tables: crosstab(...) or pivot_table(...)
+  Tables->>Details: create dimensions and metadata
+  Tables->>Tables: compute pandas table
+  Tables->>SDC: get_evidence_forall_analyses(...)
+  alt Federated
+    Tables->>Tables: store evidence for export
+  else Standalone
+    Tables->>SDC: run_checks_for_analysis(...)
+    opt Mitigation is configured
+      Tables->>Utilities: redact and recompute, or round
+    end
+    Tables->>Records: store output and assessment
+  end
+~~~
+
+### Regression workflow
+
+Regression methods fit a model, collect evidence, then call _process_output. In standalone mode that function runs checks and records summary tables. In federated mode it stores the evidence for export.
+
+~~~mermaid
+sequenceDiagram
+  participant Caller
+  participant Regression
+  participant Statsmodels
+  participant SDC as SDCChecks and SDCEvidence
+  participant Records
+  Caller->>Regression: ols, logit, probit, or formula variant
+  Regression->>Statsmodels: fit model
+  Regression->>SDC: get_evidence_forall_analyses(...)
+  alt Federated
+    Regression->>Regression: store evidence
+  else Standalone
+    Regression->>SDC: run_checks_for_analysis(...)
+    Regression->>Records: store assessment and model summaries
+  end
+~~~
+
+### Survival and visualisation workflows
+
+surv_func has its own Kaplan-Meier evidence and output handling. It does not use _process_table_output. Histogram and pie methods use _process_analysis_output to collect evidence and choose the federated or standalone path. The plot file and its SDC evidence are separate outputs.
+
+**Evidence/check boundary:** evidence collection ends when get_evidence_forall_analyses returns populated SDCEvidence. Disclosure checking begins when run_checks_for_analysis is called. Federated processing exports evidence without making that local check call.
+
+## Shared Functionality
+
+| Shared component | Reused by | Role |
+|---|---|---|
+| SDCChecks.get_evidence_forall_analyses and SDCEvidence | Tables, plots, survival, and regression where supported | Select and populate evidence requested by the ontology-derived check list. |
+| SDCChecks.run_checks_for_analysis | Standalone analysis flows | Runs the selected checks and returns status, summary, and outcomes. |
+| Records and Record | All stored outputs | Keep output and assessment metadata together and serialize it. |
+| TableModelDetails | Crosstab, pivot table, and table-based evidence paths | Preserves dimensions and variable metadata and creates alternate evidence tables. |
+| Tables._process_table_output | Crosstab and pivot table | Reuses evidence, check, mitigation, and record logic. |
+| Tables._process_analysis_output | Histogram and pie | Reuses evidence and check routing for plotted outputs. |
+| Regression._process_output | OLS, logit, and probit wrappers | Reuses model evidence, standalone checks, and regression record creation. |
+| table_utils.py | Table paths | Reuses redaction, mask alignment, risk collation, rounding, and query helpers. |
+| utils.py and sdc_agg_funcs.py | Multiple analysis paths | Reuses general data helpers and evidence aggregation functions. |
+
+Crosstabs, pivot tables, and visualisations share evidence selection and check routing only when their analysis model can provide the required evidence. Their output creation and mitigation paths are not identical.
+
+## Federated Evidence and Trusted Aggregator
+
+### Current ACRO behavior
+
+In federated mode, ACRO collects evidence and stores it in the session. ACRO.finalise writes evidence.json, the CSV files referenced by its manifest, and config.json. The manifest describes each output, its analysis names, variable types, degrees of freedom, and interim-table file references.
+
+This is an export path, not aggregation. The existing load_records function loads standard ACRO results. ACRO does not currently import federated evidence bundles, combine evidence from several sites, or run a trusted aggregator service.
+
+### Proposed aggregator boundary
+
+A separate trusted aggregator could receive site bundles, validate their structure and compatibility, combine only compatible evidence, and coordinate checks on the combined evidence. ACRO's ontology mapping and check implementations are potential reuse points. The current bundle format does not provide import, cross-site validation, combination, or a multi-site assessment service. An adapter would need to turn validated combined evidence into the representation required by ACRO's checks.
+
+~~~mermaid
+flowchart LR
+  S1[Site 1 data] --> A1[ACRO evidence export]
+  S2[Site 2 data] --> A2[ACRO evidence export]
+  S3[Site 3 data] --> A3[ACRO evidence export]
+  A1 --> V[Separate aggregator validates bundles]
+  A2 --> V
+  A3 --> V
+  V --> C[Combine compatible evidence]
+  C --> R[Run agreed assessment]
+  R --> O[Return aggregate result and assessment record]
+~~~
+
+Before implementation, participating teams need to agree the evidence schema and version policy, transfer and authentication process, site and analysis compatibility rules, statistic-specific combination formulas, overlap assumptions, failure and partial-submission behavior, ACRO adapter boundary, ownership, deployment, audit requirements, and returned result format.
+
+Counts can be combined only when the cohort and counting definitions make that valid. Other statistics require their own combination rules. Evidence fields must not all be treated as additive counts.
+
+## Extending ACRO
+
+A new analysis should reuse an existing processing path when the output semantics and evidence requirements match.
+
+- Define the output method and analysis name.
+- Check whether the ontology-derived lookup data already identifies its statbarn, risks, checks, and evidence.
+- Confirm that SDCEvidence can produce each required item. Add collection logic only for genuinely new evidence.
+- Implement output-specific calculation in the appropriate module.
+- Reuse _process_table_output for table-like analysis, _process_analysis_output for histogram or pie-like outputs, or Regression._process_output for model wrappers only when the existing behavior fits.
+- Decide how the output is stored and serialized through Records.
+- Confirm that a proposed mitigation preserves the meaning of the statistic after recomputation.
+- Add tests for output construction, evidence collection, standalone checking, federated export, and serialization.
+
+Adding an analysis name to ontology data does not by itself implement its calculation, evidence generation, checks, or output storage.
+
+## Appendix A: Glossary
+
+| Term | Meaning in this document |
+|---|---|
+| Statbarn | An ontology category used to group statistical disclosure risks. |
+| Evidence | Values ACRO collects to support disclosure checks, such as cell counts or degrees of freedom. |
+| Mitigation | A response to a disclosure concern, such as suppression or rounding. |
+| Federated mode | ACRO mode that exports evidence for later processing and skips local disclosure checks. |
+| Trusted aggregator | A proposed separate component that would validate and combine compatible evidence from participating sites. |
+
+## Appendix B: Evidence Bundle Reference
+
+| Item | Contents or role |
+|---|---|
+| evidence.json | Manifest with ACRO and tool version information and output entries describing analysis names, variable metadata, degrees of freedom, and evidence-file references. |
+| Referenced CSV files | Interim evidence tables, and a degrees-of-freedom table when DoF is serialized as a table. |
+| config.json | ACRO configuration used for the session. It is written alongside the bundle. |
+
+ACRO writes this bundle but does not currently provide a function to import and combine bundles from multiple sites.
+## References
+
+- [PR #442: ACRO v1 design brief](https://github.com/AI-SDC/ACRO/pull/442)
+- [ACRO architecture reference](https://github.com/AI-SDC/ACRO/blob/main/docs/source/user_guide/architecture.rst)
+- [ACRO API documentation](https://github.com/AI-SDC/ACRO/blob/main/docs/source/api.rst)
+- [Ontology handler](https://github.com/AI-SDC/ACRO/blob/main/acro/ontology_handler.py)
+- [SDC checks and evidence](https://github.com/AI-SDC/ACRO/blob/main/acro/sdcchecks.py)
+- [Table processing](https://github.com/AI-SDC/ACRO/blob/main/acro/acro_tables.py)
+- [Regression processing](https://github.com/AI-SDC/ACRO/blob/main/acro/acro_regression.py)
+- [Evidence serialization](https://github.com/AI-SDC/ACRO/blob/main/acro/record.py)
+- [Test modules](https://github.com/AI-SDC/ACRO/tree/main/test)

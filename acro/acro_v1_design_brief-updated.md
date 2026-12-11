@@ -24,7 +24,6 @@
 12. [Extending ACRO](#extending-acro)
 13. [Appendix A: Glossary](#appendix-a-glossary)
 14. [Appendix B: Evidence Bundle Reference](#appendix-b-evidence-bundle-reference)
-15. [References](#references)
 
 ---
 
@@ -482,14 +481,3 @@ Adding an analysis name to ontology data does not by itself implement its calcul
 | config.json | ACRO configuration used for the session. It is written alongside the bundle. |
 
 ACRO writes this bundle but does not currently provide a function to import and combine bundles from multiple sites.
-## References
-
-- [PR #442: ACRO v1 design brief](https://github.com/AI-SDC/ACRO/pull/442)
-- [ACRO architecture reference](https://github.com/AI-SDC/ACRO/blob/main/docs/source/user_guide/architecture.rst)
-- [ACRO API documentation](https://github.com/AI-SDC/ACRO/blob/main/docs/source/api.rst)
-- [Ontology handler](https://github.com/AI-SDC/ACRO/blob/main/acro/ontology_handler.py)
-- [SDC checks and evidence](https://github.com/AI-SDC/ACRO/blob/main/acro/sdcchecks.py)
-- [Table processing](https://github.com/AI-SDC/ACRO/blob/main/acro/acro_tables.py)
-- [Regression processing](https://github.com/AI-SDC/ACRO/blob/main/acro/acro_regression.py)
-- [Evidence serialization](https://github.com/AI-SDC/ACRO/blob/main/acro/record.py)
-- [Test modules](https://github.com/AI-SDC/ACRO/tree/main/test)

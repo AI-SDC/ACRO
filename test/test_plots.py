@@ -678,6 +678,26 @@ def test_bar_chart_single_axis_categorical(acro, caplog):
     assert "barplot with a single axis requires a numeric column" in caplog.text
 
 
+def test_is_horizontal_barplot_x_numeric_y_categorical(acro):
+    """Test bar plot with Numeric x and non-numeric y and orient=None infers horizontal plot."""
+    assert (
+        acro._is_horizontal_barplot(
+            data=BASE_line_plot_DF, x="performance_score", y="category", orient=None
+        )
+        is True
+    )
+
+
+def test_is_horizontal_barplot_y_numeric_x_categorical(acro):
+    """Test bar plot with Numeric y and non-numeric x and orient=None infers vertical plot."""
+    assert (
+        acro._is_horizontal_barplot(
+            data=BASE_line_plot_DF, x="category", y="performance_score", orient=None
+        )
+        is False
+    )
+
+
 def test_bar_chart_estimator_none(acro, caplog):
     """Test bar chart without estimator logs a warning and returns None."""
     result = acro.barplot(

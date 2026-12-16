@@ -600,3 +600,120 @@ def test_line_chart_wide_data(acro, caplog):
         "pre-aggregated or potentially disclosive data. If applicable, provide "
         "raw, unaggregated data in long format to support full SDC checks."
     ) in caplog.text
+
+
+def test_bar_chart_non_disclosive(acro, cleanup_path):
+    """Test a non-disclosive bar chart."""
+    filename = os.path.normpath("acro_artifacts/bar_0.png")
+
+    result = acro.barplot(BASE_line_plot_DF, "year", "performance_score")
+    assert os.path.normpath(result) == filename
+
+    results: Records = acro.finalise(path=PATH)
+    output_0 = results.get_index(0)
+    assert output_0.output == [filename]
+    assert output_0.status == "pass"
+
+
+@pytest.mark.parametrize("orient", ["v", "h"])
+def test_bar_chart_orientation_non_disclosive(acro, cleanup_path, orient):
+    """Test vertical and horizontal non-disclosive bar charts."""
+    df = create_mock_line_plot_data(repeats_per_year=60, seed=42)
+    x_col, y_col = (
+        ("performance_score", "year")
+        if orient == "h"
+        else ("year", "performance_score")
+    )
+
+    result = acro.barplot(
+        df,
+        x=x_col,
+        y=y_col,
+        hue="category",
+        orient=orient,
+        filename=f"bar_{orient}.png",
+    )
+    assert result is not None
+    output = acro.results.get_index(-1)
+    assert output.output_type == "bar plot"
+
+
+@pytest.mark.parametrize("hue", [None, "category"])
+def test_bar_chart_disclosive(acro, cleanup_path, caplog, hue):
+    """Test disclosive bar charts with suppression enabled, with and without hue."""
+    df = create_mock_line_plot_data(
+        repeats_per_year={2020: 4, 2021: 1, 2022: 1, 2023: 10}, seed=42
+    )
+
+    _ = acro.barplot(df, "year", "performance_score", hue=hue)
+    output_0 = acro.results.get_index(-1)
+
+    assert "Bar chart partially redacted." in output_0.summary
+    assert (
+        "Please note: gaps along the x-axis indicate that "
+        "data points failing disclosure control checks were redacted." in caplog.text
+    )
+    assert output_0.status == "review"
+
+
+@pytest.mark.parametrize("axis_kwarg", ["x", "y"])
+def test_bar_chart_single_axis_numeric(acro, cleanup_path, axis_kwarg):
+    """Test single-axis barplot with a numeric column."""
+    df = create_mock_line_plot_data(repeats_per_year=60, seed=42)
+    kwargs = {axis_kwarg: "performance_score"}
+
+    result = acro.barplot(df, **kwargs, filename=f"bar_single_{axis_kwarg}.png")
+    assert result is not None
+
+    output = acro.results.get_index(-1)
+    assert output.output_type == "bar plot"
+
+
+def test_bar_chart_single_axis_categorical(acro, caplog):
+    """Test single-axis barplot with categorical column."""
+    df = create_mock_line_plot_data(repeats_per_year=60, seed=42)
+
+    result = acro.barplot(df, x="category")
+    assert result is None
+    assert "barplot with a single axis requires a numeric column" in caplog.text
+
+
+def test_bar_chart_estimator_none(acro, caplog):
+    """Test bar chart without estimator logs a warning and returns None."""
+    result = acro.barplot(
+        BASE_line_plot_DF, "year", "performance_score", estimator=None
+    )
+    assert result is None
+    assert (
+        "ACRO barplot does not support unaggregated points (estimator=None)"
+        in caplog.text
+    )
+
+
+def test_bar_chart_weights(acro, caplog):
+    """Barplot with weights logs a warning and returns None."""
+    df = BASE_line_plot_DF.assign(weight=1.0)
+
+    result = acro.barplot(df, "year", "performance_score", weights="weight")
+    assert result is None
+    assert "ACRO barplot does not currently support `weights`." in caplog.text
+
+
+def test_bar_chart_federated_returns_none():
+    """Barplot in federated mode stores evidence and returns None."""
+    acro_obj = ACRO(federated=True)
+    result = acro_obj.barplot(BASE_line_plot_DF, "year", "performance_score")
+    assert result is None
+    assert "output_0" in acro_obj._federated_evidence
+    assert len(acro_obj.results.results) == 0
+
+
+def test_bar_chart_blocked_extension():
+    """Barplot with a blocked extension returns None."""
+    acro_obj = ACRO(suppress=True)
+    acro_obj.results.blocked_extensions = [".png"]
+    result = acro_obj.barplot(
+        BASE_line_plot_DF, "year", "performance_score", filename="bar.png"
+    )
+    assert result is None
+    assert len(acro_obj.results.results) == 0

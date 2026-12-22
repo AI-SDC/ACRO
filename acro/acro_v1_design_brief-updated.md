@@ -166,11 +166,11 @@ The architecture required creating several new classes and components to support
 
 ### Key Components
 
-**1. TableModelDetails** - Standardized Interface for Tables
+**1. TableModelDetails** - Standardized structure for storing information
 
-A concrete class that provides a unified interface for all table-based analyses (crosstab, pivot_table, histogram, pie, survival, etc.).
+A concrete class that normalises how grouped analytic outputs describe their dimensions. Originally scoped around table-based commands, it now also serves as the shared grouping model for plot outputs so both can have the same structure and use the same SDC checks and redaction pipeline.
 
-- **Why needed**: Different table commands have different APIs but share similar SDC requirements. By standardizing the interface, we avoid repeated code and type checking.
+- **Why needed**: Different table and plots commands have different APIs but share similar SDC requirements. By standardizing the interface, we avoid repeated code and type checking.
 - **Core capabilities**:
   - Stores row/column/value specifications and aggregation functions
   - Preserves categorical dimension ranges via `CategoricalDtype` (prevents dimension loss during redaction)
@@ -182,6 +182,7 @@ A concrete class that provides a unified interface for all table-based analyses 
   - `get_variable_type_dict()`: extracts the `{"dependent": ..., "independent": [...]}` FAIR metadata dictionary from `variable_metadata`
   - `_get_axis_metadata(axis, where)`: builds the variable metadata dict for one axis (`index` or `columns`), recording dtype, `CategoricalDtype` categories via `utils.get_catdtype()`, and whether the variable is a dimension or measure
   - `_get_variable_metadata(index, columns, values)`: combines `_get_axis_metadata()` for `index` and `columns` with the `values` measure entry into `variable_metadata`
+- **How it is used for plots**: For plot commands, TableModelDetails's standardized index/columns/values metadata helps translate visual plotting aesthetics into the same structure used by tables. Plot axes and other parameters are mapped to the standard TableModelDetails fields—for example, in lineplot, the x-axis maps to index, series splits (hue, style, size) map to columns, and the numeric y-axis maps to values
 - **Impact**: Running checks that require different aggregation functions (e.g., count vs. sum) can reuse the same TableModelDetails instance
 
 **2. SDCChecks Class** - Risk Assessment Orchestration

@@ -448,7 +448,7 @@ def get_redacted_pivottable(
     return table
 
 
-def get_redacted_line_plot(
+def get_redacted_plot(
     model: TableModelDetails, collated_assessment: DataFrame
 ) -> DataFrame:
     """Redact underlying data as needed."""
